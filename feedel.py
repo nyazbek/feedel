@@ -25,11 +25,13 @@ if len(sys.argv) > 1 and any(a in ("-J", "-j", "--dump-single-json", "--dump-jso
     import yt_dlp
     sys.exit(yt_dlp.main())
 
-import base64, csv, hashlib, html, io, json, os, re, shutil, sqlite3, subprocess, threading, time, uuid
+import base64, csv, gzip, hashlib, html, io, json, os, re, shutil, sqlite3, subprocess, threading, time, uuid
+import http.client
 import urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 from collections import Counter
 from contextlib import contextmanager
+from functools import lru_cache
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
@@ -136,11 +138,95 @@ def child_env():
     ("No module named '_sqlite3'"). Without them every feedel.exe unpacks for itself."""
     return {k: v for k, v in os.environ.items() if not k.startswith("_PYI_") and k != "_MEIPASS2"}
 
+NET = {}  # the TLS context and the openers, made on first use
+NET_LOCK = threading.Lock()
+
+def tls_context():
+    """One TLS context for every connection: making one reads the whole certificate store of the system, 40 ms of
+    processor each time, which for a refresh of hundreds of sources was most of the work."""
+    with NET_LOCK:
+        if "tls" not in NET:
+            import ssl
+            NET["tls"] = ssl.create_default_context()
+        return NET["tls"]
+
+def make_opener(*handlers):
+    return urllib.request.build_opener(urllib.request.HTTPSHandler(context=tls_context()), *handlers)
+
+def net_open(req, timeout):
+    if "opener" not in NET:
+        NET["opener"] = make_opener()
+    return NET["opener"].open(req, timeout=timeout)
+
+# The hosts a refresh, or a page of thumbnails, asks hundreds of times. Their connections are kept and used again: opened one per request they came
+# in bursts the network dropped part of, and a dropped one is only tried again after 1, 2 and 4 seconds.
+KEEP_HOSTS = {"www.youtube.com", "i.ytimg.com", "cdn.syndication.twimg.com"}
+KEEP_IDLE = 20  # seconds an unused connection is trusted to be still open at the other end
+KEPT = {}  # host → [(connection, when it was last used)]
+
+def unzipped(body, headers):
+    return gzip.decompress(body) if (headers.get("Content-Encoding") or "").lower() == "gzip" else body
+
+def fetch_kept(url, host, timeout, headers):
+    """A GET over a kept connection. None when the answer is a redirect, which is left to the ordinary way. Errors are
+    raised as urllib raises them, so callers need not know which way a page came."""
+    path = url.split(host, 1)[1].split("#", 1)[0] or "/"
+    patience = [1.2, 3]  # seconds for the first tries to connect; a try given up often finds a connection others are done with
+    while True:
+        with NET_LOCK:
+            idle = KEPT.setdefault(host, [])
+            conn, used = idle.pop() if idle else (None, 0)
+        if conn is not None and time.time() - used > KEEP_IDLE:
+            conn.close()
+            continue
+        reused = conn is not None
+        if not reused:
+            wait = min(patience.pop(0), timeout) if patience else timeout
+            conn = http.client.HTTPSConnection(host, timeout=wait, context=tls_context())
+            try:
+                conn.connect()
+            except TimeoutError as ex:
+                conn.close()
+                if wait < timeout:
+                    continue
+                raise urllib.error.URLError(ex) from ex
+            except OSError as ex:
+                conn.close()
+                raise urllib.error.URLError(ex) from ex
+        try:
+            conn.sock.settimeout(timeout)
+            conn.request("GET", path, headers=headers)
+            r = conn.getresponse()
+            body = r.read()
+        except Exception as ex:
+            conn.close()
+            if reused and isinstance(ex, (ConnectionError, http.client.HTTPException)):
+                continue  # the other end had closed it meanwhile: ask again on another
+            if isinstance(ex, OSError) and not isinstance(ex, TimeoutError):
+                raise urllib.error.URLError(ex) from ex
+            raise
+        if r.will_close:
+            conn.close()
+        else:
+            with NET_LOCK:
+                KEPT[host].append((conn, time.time()))
+        if 300 <= r.status < 400:
+            return None
+        body = unzipped(body, r.headers)
+        if r.status >= 400:
+            raise urllib.error.HTTPError(url, r.status, r.reason, r.headers, io.BytesIO(body))
+        return body
+
 def fetch(url, timeout=15, headers=None, data=None, method=None):
-    req = urllib.request.Request(url, data=data, method=method,
-                                 headers={"User-Agent": UA, **(headers or {})})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read()
+    headers = {"User-Agent": UA, "Accept-Encoding": "gzip", **(headers or {})}
+    host = url[8:].split("/", 1)[0] if url.startswith("https://") else ""
+    if host in KEEP_HOSTS and data is None and method is None and not urllib.request.getproxies():
+        body = fetch_kept(url, host, timeout, headers)
+        if body is not None:
+            return body
+    req = urllib.request.Request(url, data=data, method=method, headers=headers)
+    with net_open(req, timeout) as r:
+        return unzipped(r.read(), r.headers)
 
 def yt_page(url, timeout=20):
     return fetch(url, timeout, headers=YT_HEADERS).decode("utf-8", "ignore")
@@ -150,7 +236,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 def _no_redirect(url, method):
-    opener = urllib.request.build_opener(NoRedirect)
+    opener = make_opener(NoRedirect)
     req = urllib.request.Request(url, headers={"User-Agent": UA}, method=method)
     try:
         r = opener.open(req, timeout=12)
@@ -277,6 +363,9 @@ CREATE TABLE IF NOT EXISTS items (  -- ext_id is the id the page uses: video id,
     title TEXT NOT NULL DEFAULT '', author TEXT NOT NULL DEFAULT '', ts REAL NOT NULL, payload_json TEXT NOT NULL,
     fetched REAL NOT NULL, UNIQUE (source_id, ext_id));
 CREATE INDEX IF NOT EXISTS items_ts ON items (ts);
+CREATE INDEX IF NOT EXISTS items_kind_ts ON items (kind, ts);        -- the newest of each kind: load_items()
+CREATE INDEX IF NOT EXISTS items_source_ts ON items (source_id, ts);  -- the newest of each source: newest_by_source()
+CREATE INDEX IF NOT EXISTS items_fetched ON items (fetched);          -- prune_items()
 CREATE TABLE IF NOT EXISTS marks (  -- item_id is an items.ext_id; a saved mark keeps its own snapshot so it outlives the item
     user_id INTEGER NOT NULL REFERENCES users(id), item_id TEXT NOT NULL, seen_at INTEGER, saved_at INTEGER,
     tags TEXT NOT NULL DEFAULT '[]', note TEXT NOT NULL DEFAULT '', snapshot_json TEXT, PRIMARY KEY (user_id, item_id));
@@ -309,7 +398,8 @@ def open_db():
     con.execute("PRAGMA synchronous=NORMAL")
     con.execute("PRAGMA foreign_keys=ON")
     con.executescript(SCHEMA)
-    con.execute("INSERT OR IGNORE INTO users (id, name, created) VALUES (?, '', ?)", (USER_ID, int(time.time())))
+    if not con.execute("SELECT 1 FROM users WHERE id = ?", (USER_ID,)).fetchone():  # no write otherwise: a second copy starting must not wait for the first one's
+        con.execute("INSERT OR IGNORE INTO users (id, name, created) VALUES (?, '', ?)", (USER_ID, int(time.time())))
     empty = con.execute("SELECT COUNT(*) FROM settings").fetchone()[0] == 0
     return con, empty
 
@@ -420,11 +510,35 @@ def write_marks(db, field, ids):
                         (rec.get("note") or "") if rec else "", json.dumps(rec, ensure_ascii=False) if rec else None))
     db.execute("DELETE FROM marks WHERE user_id = ? AND seen_at IS NULL AND saved_at IS NULL", (USER_ID,))
 
+class LazyJSON(dict):
+    """A cache whose values (objects or None, never plain strings) stay JSON text until they are asked for: tens of
+    thousands of posts are kept, and a start or a refresh looks at a few hundred of them."""
+    def __getitem__(self, key):
+        v = dict.__getitem__(self, key)
+        if isinstance(v, str):
+            v = json.loads(v)
+            dict.__setitem__(self, key, v)
+        return v
+
+    def get(self, key, default=None):
+        return self[key] if key in self else default
+
+    def items(self):
+        return [(k, self[k]) for k in list(self)]
+
+    def values(self):
+        return [self[k] for k in list(self)]
+
+    def containing(self, text):
+        """The entries whose JSON contains `text`, without parsing the others; entries already parsed all come."""
+        return [(k, self[k]) for k, v in list(dict.items(self)) if not isinstance(v, str) or text in v]
+
 def load_cache():
-    cache = {"durations": {}, "shorts": {}, "tweets": {}, "links": {}, "threads": {}, "inspire": {}, "gone": {}}
+    cache = {"durations": {}, "shorts": {}, "tweets": LazyJSON(), "links": {}, "threads": LazyJSON(), "inspire": LazyJSON(), "gone": {}}
     with LOCK:
-        for r in DB.execute("SELECT kind, key, value FROM cache").fetchall():
-            cache.setdefault(r["kind"], {})[r["key"]] = json.loads(r["value"])
+        for kind, key, value in DB.execute("SELECT kind, key, value FROM cache"):
+            d = cache.setdefault(kind, {})
+            d[key] = value if isinstance(d, LazyJSON) else json.loads(value)
     return cache
 
 def write_items(db, items):
@@ -516,7 +630,7 @@ def export_data():
         rows = DB.execute("SELECT payload_json, fetched FROM items ORDER BY ts DESC").fetchall()
         return {"feedel_export": 1, "exported_at": int(time.time()),
                 "config": json.loads(json.dumps(CONFIG)), "state": json.loads(json.dumps(SEEN_STATE)),
-                "cache": json.loads(json.dumps(CACHE)),
+                "cache": {k: json.loads(json.dumps(dict(v.items()))) for k, v in CACHE.items()},
                 "items": [{**json.loads(r["payload_json"]), "fetched": r["fetched"]} for r in rows]}
 
 def import_data(data):
@@ -608,11 +722,13 @@ for _kind, (_sec, _key) in SUB_LISTS.items():
         CONFIG[_sec][_key] = load_subs(_kind)
 FIRST_RUN = NEW_DB  # cleared below if the old JSON files were migrated instead
 
-CACHE = load_cache()
+# Filled by start_up(). A link handed to a copy that is already running needs the settings and nothing else, so what
+# takes time to read waits until this copy knows it is the one that serves.
+CACHE = {}
 CACHE_DIRTY = set()  # (kind, key) pairs changed since the last save_cache
-SEEN_STATE = load_marks()
+SEEN_STATE = {"seen": {}, "saved": {}}
 
-STATE = {"items": load_items(), "errors": [], "last_refresh": None, "refreshing": False}
+STATE = {"items": [], "errors": [], "last_refresh": None, "refreshing": False}
 
 def code_mtime():
     """When the code on disk last changed: the script and the page files (the frozen exe counts as one file)."""
@@ -660,7 +776,7 @@ def save_config():
 
 def cache_put(kind, key, value):
     with LOCK:
-        CACHE[kind][key] = value
+        CACHE.setdefault(kind, {})[key] = value
         CACHE_DIRTY.add((kind, key))
 
 def save_cache():
@@ -1003,7 +1119,8 @@ def fetch_channel(sub):
                 raise
         except (urllib.error.URLError, ET.ParseError, TimeoutError, OSError) as ex:
             last = ex
-        time.sleep(1 + attempt)
+        if attempt < 2:
+            time.sleep(1 + attempt)
     if root is not None:
         if not sub.get("name") or sub["name"] == cid:
             sub["name"] = root.findtext("a:author/a:name", default=cid, namespaces=ns)
@@ -1457,7 +1574,7 @@ def tw_thread(url):
         grew = True
         while grew:
             grew = False
-            for pid, d in list(CACHE["tweets"].items()):
+            for pid, d in CACHE["tweets"].containing(json.dumps(me)):
                 if d and pid not in posts and (d.get("user") or "").lower() == me and d.get("reply_to") in posts:
                     posts[pid] = from_syndication(pid, me)
                     grew = True
@@ -2189,9 +2306,37 @@ def group_threads(items):
     out.sort(key=lambda x: -(x.get("ts") or 0))
     return out
 
+FEED = {"src": None, "key": None, "items": [], "kinds": {}, "text": {}}  # the last feed worked out, and its JSON by kind
+
 def visible_items():
-    """Apply the personal filters at request time, so changing a setting takes effect without a refetch.
-    A paper matched by several arXiv queries appears once, carrying every matching query's tags."""
+    """The feed after the personal filters. Kept until the items (always replaced as a whole list, never changed in
+    place) or a setting it depends on change, so a changed setting takes effect without a refetch."""
+    with LOCK:
+        key = (tuple((k, s.get("id"), bool(s.get("muted")), s.get("min_minutes"), s.get("name"), tuple(s.get("tags") or ())) for k, s in all_subs()),
+               CONFIG["youtube"].get("hide_shorts", True), CONFIG["youtube"].get("min_minutes"), json.dumps(CONFIG["filters"].get("block_words")),
+               CONFIG.get("max_per_channel"), CONFIG.get("max_items"))
+        if FEED["src"] is not STATE["items"] or FEED["key"] != key:
+            items, kinds = build_visible_items(), {k: [] for k in KINDS}
+            for it in items:
+                kinds.setdefault(it["kind"], []).append(it)
+            FEED.update({"src": STATE["items"], "key": key, "items": items, "kinds": kinds})
+        return list(FEED["items"])
+
+def feed_text(kind, limit):
+    """The newest `limit` items of one kind as (tag, JSON). The tag is a digest of the text, so the page can say which
+    version it holds and be sent only what differs. Call with LOCK held, after visible_items()."""
+    items = FEED["kinds"].get(kind, [])[:limit]
+    had = FEED["text"].get(kind)
+    if had and had[0] == items:  # equal lists compare in a few ms; writing two thousand abstracts as JSON takes a hundred
+        return had[1], had[2]
+    text = json.dumps(items, ensure_ascii=False)
+    tag = hashlib.blake2b(text.encode("utf-8"), digest_size=8).hexdigest()
+    FEED["text"][kind] = (items, tag, text)
+    return tag, text
+
+def build_visible_items():
+    """Apply the personal filters to everything in memory. A paper matched by several arXiv queries appears once,
+    carrying every matching query's tags."""
     with LOCK:
         yc = CONFIG["youtube"]
         blocks = compile_blocks(CONFIG["filters"].get("block_words"))
@@ -2259,6 +2404,9 @@ def visible_items():
 
 PAGE = 120  # items of each kind the page gets at first; "load more" asks for the next slice
 
+def page_limit(kind, limits):
+    return int(limits.get(kind) or (2000 if kind == "arxiv" else PAGE))  # papers have their own day windows: all of them, always
+
 def page_items(limits):
     """The feed as the page shows it: per kind, the newest `limits[kind]` items (PAGE by default) and how many
     there are in all, so the page can offer "load more" without carrying thousands of posts around."""
@@ -2266,9 +2414,23 @@ def page_items(limits):
     for it in visible_items():
         k = it["kind"]
         total[k] += 1
-        if total[k] <= int(limits.get(k) or (2000 if k == "arxiv" else PAGE)):  # papers have their own day windows: all of them, always
+        if total[k] <= page_limit(k, limits):
             out.append(it)
     return out, dict(total)
+
+def items_json(limits, have, skip=()):
+    """items_payload() for the page, as JSON text, with the feed by kind under "kinds": {kind: {tag, items}}. `have` is
+    {kind: tag} for what the page already holds; those kinds come with items null when they have not changed. Kinds in
+    `skip` are left out: the page asks for the kind on screen first and for the papers, 95% of the weight, after it."""
+    with LOCK:
+        head = items_payload(limits, items=False)
+        parts = []
+        for k in FEED["kinds"]:
+            if k in skip:
+                continue
+            tag, text = feed_text(k, page_limit(k, limits))
+            parts.append(f'{json.dumps(k)}: {{"tag": "{tag}", "items": {"null" if have.get(k) == tag else text}}}')
+    return json.dumps(head, ensure_ascii=False)[:-1] + ', "kinds": {' + ", ".join(parts) + "}}"
 
 def settings_payload():
     z = CONFIG.get("zulip") or {}
@@ -2287,11 +2449,15 @@ def settings_payload():
             "window_libs_missing": window_libs_missing(), "in_window": "show" in WINDOW,
             **CONFIG["ui"]}
 
-def items_payload(limits=None):
+def items_payload(limits=None, items=True):
     with LOCK:
         tags = sorted({t for _, s in all_subs() for t in s.get("tags", [])})
-        items, total = page_items(limits or {})
-        return {"items": items, "total": total, "page": PAGE, "errors": STATE["errors"], "last_refresh": STATE["last_refresh"],
+        if items:
+            feed, total = page_items(limits or {})
+        else:  # items_json() adds them
+            visible_items()
+            feed, total = [], {k: len(v) for k, v in FEED["kinds"].items() if v}
+        return {"items": feed, "total": total, "page": PAGE, "errors": STATE["errors"], "last_refresh": STATE["last_refresh"],
                 "refreshing": STATE["refreshing"], "seen": list(SEEN_STATE["seen"]), "saved": list(SEEN_STATE["saved"]),
                 "saved_items": [v for v in SEEN_STATE["saved"].values() if isinstance(v, dict)],
                 "tags": tags, "counts": {k: len(sub_list(k)) for k in KINDS},
@@ -2313,10 +2479,13 @@ def discussions_payload():
     if not idx:
         return {}
     out = {}
-    for it in STATE["items"] + inbox_list() + [v for v in SEEN_STATE["saved"].values() if isinstance(v, dict)]:
-        t = idx.get(item_key(it) or "") or idx.get("title:" + (it.get("title") or "")[:60].lower())
-        if t and it.get("id") not in out:
-            out[it["id"]] = {k: t[k] for k in ("topic", "stream", "count", "new", "people", "last_ts")}
+    rest = [(it.get("id"), item_key(it) or "", "title:" + (it.get("title") or "")[:60].lower())
+            for it in inbox_list() + [v for v in SEEN_STATE["saved"].values() if isinstance(v, dict)]]
+    for rows in (keyed_items()["rows"], rest):
+        for i, key, title in rows:
+            t = idx.get(key) or idx.get(title)
+            if t and i not in out:
+                out[i] = {k: t[k] for k in ("topic", "stream", "count", "new", "people", "last_ts")}
     return out
 
 def update_settings(patch):
@@ -3422,7 +3591,7 @@ def unshorten(url, hops=4):
             url = UNSHORTENED[url]
             continue
         try:
-            opener = urllib.request.build_opener(NoRedirect)
+            opener = make_opener(NoRedirect)
             r = opener.open(urllib.request.Request(url, headers={"User-Agent": "curl/8.0"}), timeout=12)
             body = r.read(4000).decode("utf-8", "ignore")
             m = re.search("URL=([^\"'>\s]+)", body, re.I) or re.search(r'href="(https?://[^"]+)"', body)
@@ -3472,17 +3641,29 @@ def open_in_browser(url):
         os.environ.update(held)
     return "default"
 
+def port_in_use(port):
+    """Whether a feedel (or anything) already listens on this port. On Windows a connection to a port nobody listens on
+    is retried for half a second before it fails, on every start; trying to take the port answers at once."""
+    import socket
+    if sys.platform == "win32":
+        with socket.socket() as s:
+            try:
+                s.bind(("127.0.0.1", port))
+                return False
+            except OSError as ex:
+                if ex.winerror == 10048:  # address in use
+                    return True
+    with socket.socket() as s:
+        s.settimeout(0.5)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
 def open_link_cli(url):
     """`feedel --open URL`: a video, post, paper, reel or newsletter link goes to the inbox and the page opens on
     it; anything else goes to the normal browser. This is what makes feedel usable as the system's link handler."""
     url = unshorten(url)
     if feedel_opens(url):
         target = f"http://localhost:{PORT}/open?" + urlencode({"u": url})
-        import socket
-        with socket.socket() as probe:
-            probe.settimeout(0.5)
-            running = probe.connect_ex(("127.0.0.1", PORT)) == 0
-        if running:
+        if port_in_use(PORT):
             if not show_running_window(PORT, link=url):  # running in its own window: it shows the link itself
                 open_in_browser(target)
             return 0
@@ -3732,6 +3913,7 @@ def item_link(it):
         return f"https://www.youtube.com/watch?v={it.get('id')}"
     return it.get("link") or it.get("id") or ""
 
+@lru_cache(maxsize=1 << 16)  # the same links are asked about on every request
 def canon_key(url):
     """What makes two links 'the same thing': video id, paper id, post id, or the link without its query noise."""
     k = link_kind(url or "")
@@ -3755,6 +3937,30 @@ def item_key(it):
     if it.get("kind") == "arxiv":
         return "arxiv:" + str(it.get("id"))
     return canon_key(item_link(it))
+
+KEYED = {"src": None, "rows": [], "items": {}, "links": {}}
+
+def keyed_items():
+    """The items in memory by key, worked out once per change of the feed: "rows" [(id, key, title key)], "items"
+    {item_key: first item} and "links" {key of its link or id: first item}."""
+    with LOCK:
+        src = STATE["items"]
+        if KEYED["src"] is not src:
+            rows, items, links = [], {}, {}
+            for it in src:
+                k = item_key(it)
+                rows.append((it.get("id"), k or "", "title:" + (it.get("title") or "")[:60].lower()))
+                if k:
+                    items.setdefault(k, it)
+                add_links(links, it)
+            KEYED.update({"src": src, "rows": rows, "items": items, "links": links})
+        return KEYED
+
+def add_links(known, it):
+    for u in (it.get("link"), it.get("id")):
+        k = canon_key(u) if u else None
+        if k:
+            known.setdefault(k, it)
 
 def zulip_clean(content, site):
     """Zulip's rendered HTML, made safe for the page: no scripts, absolute links back to the site, images as links,
@@ -4008,9 +4214,9 @@ def recommendations():
 
 def rec_item_for(key, link):
     """The item a recommendation points at: something already in the feed, inbox or library, else a resolved link."""
-    for it in STATE["items"]:
-        if item_key(it) == key:
-            return it
+    it = keyed_items()["items"].get(key)
+    if it is not None:
+        return it
     for it in inbox_list():
         if item_key(it) == key:
             return it
@@ -4079,9 +4285,9 @@ def zulip_share(item, note="", topic="", stream="", recommend=False, to=()):
 
 def topics_with_items(topics):
     """Attach to each topic the item it is about, when feedel has it (feed, inbox or library)."""
-    by_key = {}
     with LOCK:
-        pool = STATE["items"] + inbox_list() + [v for v in SEEN_STATE["saved"].values() if isinstance(v, dict)]
+        by_key = dict(keyed_items()["items"])
+        pool = inbox_list() + [v for v in SEEN_STATE["saved"].values() if isinstance(v, dict)]
     for it in pool:
         k = item_key(it)
         if k and k not in by_key:
@@ -4126,12 +4332,12 @@ DOH_NOTED = set()
 
 def fetch_pinned(url, ip, timeout=25, headers=None, data=None, method=None):
     """fetch(), but to a given address, with TLS still verified against the host's name (SNI and certificate)."""
-    import http.client, socket, ssl
+    import socket
     u = urlparse(url)
     class Pinned(http.client.HTTPSConnection):
         def connect(self):
             sock = socket.create_connection((ip, self.port), self.timeout)
-            self.sock = ssl.create_default_context().wrap_socket(sock, server_hostname=u.hostname)
+            self.sock = tls_context().wrap_socket(sock, server_hostname=u.hostname)
     conn = Pinned(u.hostname, u.port or 443, timeout=timeout)
     hdrs = {"User-Agent": "feedel/1.0", "Host": u.hostname, **(headers or {})}
     conn.request(method or ("POST" if data is not None else "GET"), u.path + ("?" + u.query if u.query else ""), body=data, headers=hdrs)
@@ -4476,17 +4682,12 @@ def msg_unread():
         return DB.execute("SELECT COUNT(*) FROM messages WHERE user_id = ? AND archived = 0 AND read_at IS NULL AND channel != 'me'", (USER_ID,)).fetchone()[0]
 
 def link_index():
-    """Every item the feed, the library and the inbox hold, by the canonical key of its link: built once per request,
-    since a messages tab holds hundreds of messages and the pool thousands of items."""
-    known = {}
+    """Every item the feed, the library and the inbox hold, by the canonical key of its link."""
     with LOCK:
-        pool = list(STATE["items"]) + [v for v in SEEN_STATE["saved"].values() if isinstance(v, dict)]
-    pool += inbox_list()  # a reel a friend sent is in the inbox before anywhere else
-    for it in pool:
-        for u in (it.get("link"), it.get("id")):
-            k = canon_key(u) if u else None
-            if k and k not in known:
-                known[k] = it
+        known = dict(keyed_items()["links"])
+        pool = [v for v in SEEN_STATE["saved"].values() if isinstance(v, dict)]
+    for it in pool + inbox_list():  # a reel a friend sent is in the inbox before anywhere else
+        add_links(known, it)
     return known
 
 def link_titles(links, known=None):
@@ -5483,6 +5684,9 @@ class Handler(BaseHTTPRequestHandler):
                         k, n = part.split(":", 1)
                         if n.isdigit():
                             limits[k] = int(n)
+                if "have=" in p.query:  # the page: only what it does not hold yet (nothing, at first: parse_qs drops an empty value)
+                    have = dict(part.split(":", 1) for part in q.get("have", [""])[0].split(",") if ":" in part)
+                    return self._send(items_json(limits, have, q.get("skip", [""])[0].split(",")), "application/json; charset=utf-8")
                 return self._send(items_payload(limits))
             if p.path == "/api/subs":
                 return self._send(subs_payload())
@@ -5804,10 +6008,22 @@ class Handler(BaseHTTPRequestHandler):
             log("POST", p.path, "failed:", ex)
             self._send({"error": str(ex)}, code=500)
 
-if NEW_DB and migrate_legacy_json():
-    FIRST_RUN = False
+def start_up():
+    """Read the cache, the marks and the feed into memory. Once; anything that works with them calls it first."""
+    global FIRST_RUN
+    if STATE.get("loaded"):
+        return
+    STATE["loaded"] = True
+    CACHE.update(load_cache())
+    SEEN_STATE.update(load_marks())
     STATE["items"] = load_items()
-normalize_subscriptions()
+    if NEW_DB and migrate_legacy_json():
+        FIRST_RUN = False
+        STATE["items"] = load_items()
+    normalize_subscriptions()
+
+if __name__ != "__main__" or NEW_DB:
+    start_up()
 
 USAGE = """usage: feedel.py [--port N] [--no-open] [--window | --browser] [--export] [--import FILE]
   --port N        listen on another port (default 8765)
@@ -5827,6 +6043,7 @@ if __name__ == "__main__":
         print(USAGE)
         sys.exit(0)
     if "--export" in sys.argv:
+        start_up()
         try:
             sys.stdout.reconfigure(encoding="utf-8")
         except Exception:
@@ -5839,11 +6056,13 @@ if __name__ == "__main__":
         if i + 1 >= len(sys.argv):
             print(USAGE)
             sys.exit(2)
+        start_up()
         with open(sys.argv[i + 1], encoding="utf-8") as f:
             n = import_data(json.load(f))
         log(f"imported into feedel.db: {n['follows']} new follows, {n['seen']} seen, {n['saved']} saved, {n['items']} items")
         sys.exit(0)
     if "--register-handler" in sys.argv or "--unregister-handler" in sys.argv:
+        start_up()
         print(register_handler("--register-handler" in sys.argv))
         sys.exit(0)
     if "--open" in sys.argv:
@@ -5870,13 +6089,9 @@ if __name__ == "__main__":
         if a == "--port" and i + 1 < len(sys.argv):
             port = int(sys.argv[i + 1])
     RUN_PORT = port
-    import socket
     ThreadingHTTPServer.allow_reuse_address = False  # on Windows a "reusable" port can be bound twice; we want a clean failure instead
-    with socket.socket() as probe:
-        probe.settimeout(0.5)
-        already = probe.connect_ex(("127.0.0.1", port)) == 0
     try:
-        if already:
+        if port_in_use(port):
             raise OSError("port in use")
         srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     except OSError:  # already running (double-clicked twice): just show the page
@@ -5884,6 +6099,7 @@ if __name__ == "__main__":
         if "--no-open" not in sys.argv and not show_running_window(port):  # a running window comes back; else a browser tab
             open_in_browser(f"http://localhost:{port}")
         os._exit(0)  # not sys.exit: a thread already started would keep this copy alive, holding the executable file
+    start_up()
     threading.Thread(target=refresh_loop, daemon=True).start()
     threading.Thread(target=clipboard_loop, daemon=True).start()
     threading.Thread(target=update_loop, daemon=True).start()

@@ -38,6 +38,7 @@ function ago(ts) {
   if (d < 86400) return Math.round(d / 3600) + ' h';
   return Math.round(d / 86400) + ' d';
 }
+function agoS(ts) { return `<span class="ago" data-ts="${+ts || 0}">${ago(ts)}</span>`; }  // an age that tick() keeps current
 function dayLabel(ts) {
   const d = new Date(ts * 1000), now = new Date();
   const start = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
@@ -59,8 +60,15 @@ function kwRegex() {
   return k.length ? new RegExp('(' + k.map(x => esc(x).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi') : null;
 }
 function hl(s) { const t = esc(s); return kwre ? t.replace(kwre, '<mark>$1</mark>') : t; }
+let kwSeen = new WeakMap(), kwSource = '';  // paper → its matches, for the keywords of the moment
 function kwHits(i) {
   if (!kwre || i.kind !== 'arxiv') return [];
+  if (kwSource !== kwre.source) { kwSource = kwre.source; kwSeen = new WeakMap(); }
+  let hits = kwSeen.get(i);
+  if (!hits) kwSeen.set(i, hits = kwFind(i));
+  return hits;
+}
+function kwFind(i) {
   const found = new Set(); let m; const t = esc((i.title || '') + ' ' + (i.desc || '')); kwre.lastIndex = 0;
   while ((m = kwre.exec(t))) found.add(m[1].toLowerCase());
   return [...found];
@@ -95,13 +103,27 @@ function cycleTheme() {
 
 /* ------------------------------------------------------------ feed */
 
+// What the page holds of the feed, by kind, each with the server's tag for that version: a reload names the tags and
+// is sent only the kinds that changed. The papers are most of the weight, so the first load leaves them for a second one.
+const feedKinds = {};  // kind → {tag, items}
+let papersLater = true;  // only the very first load leaves them out
 async function load(onlyIfChanged = false) {
   let d;
-  try { d = await api('/api/items?limits=' + Object.entries(limits).map(([k, n]) => k + ':' + n).join(',')); } catch (e) { toast('server not answering: ' + e.message); return; }
+  const later = papersLater && kindFilter !== 'arxiv';
+  papersLater = false;
+  try {
+    d = await api('/api/items?limits=' + Object.entries(limits).map(([k, n]) => k + ':' + n).join(',')
+      + '&have=' + Object.entries(feedKinds).map(([k, v]) => k + ':' + v.tag).join(',') + (later ? '&skip=arxiv' : ''));
+  } catch (e) { toast('server not answering: ' + e.message); return; }
+  for (const [k, v] of Object.entries(d.kinds)) if (v.items) feedKinds[k] = v;
+  delete d.kinds;
+  d.items = Object.values(feedKinds).flatMap(v => v.items);
   pollWhileRefreshing(d.refreshing);
   setMsgCount(d.messages_unread || 0);
-  const sig = [d.refreshing, d.last_refresh, d.errors.length, d.inbox.length, JSON.stringify(d.total || {}), d.items.map(i => i.id).join(',')].join('|');
-  if (onlyIfChanged && sig === loadSig) return;  // nothing new yet: leave the page alone
+  if (later) setTimeout(() => load(true), 0);
+  // everything the page can show, except when it was read; the day is in it because "today" changes at midnight
+  const sig = JSON.stringify([{ ...d, items: 0, last_refresh: !!d.last_refresh, refreshing: 0, update: 0 }, d.update, kindFilter, (feedKinds[kindFilter] || {}).tag, new Date().toDateString()]);
+  if (onlyIfChanged && data && sig === loadSig) { data = d; tick(); return; }  // nothing new: only the ages move on
   loadSig = sig; data = d;
   seen.clear(); data.seen.forEach(i => seen.add(i));
   saved.clear(); data.saved.forEach(i => saved.add(i));
@@ -111,6 +133,12 @@ async function load(onlyIfChanged = false) {
   showUpdate(d.update);
   migrateLocalSeen();
   render();
+}
+
+function whenLabel() { return data.refreshing ? 'refreshing…' : data.last_refresh ? 'updated ' + ago(data.last_refresh) + ' ago' : 'loading…'; }
+function tick() {
+  $('#when').textContent = whenLabel();
+  document.querySelectorAll('.ago').forEach(e => { const t = ago(+e.dataset.ts); if (e.textContent !== t) e.textContent = t; });
 }
 
 // the server merges each source into the feed as it answers, so while it says "refreshing" the page re-reads the
@@ -489,9 +517,28 @@ function tagRail(items) {
   const btn = (t, n, on) => `<button data-tag="${esc(t)}" class="${t ? 'tag' : ''}${on ? ' on' : ''}"><span class="t">${t ? '<span class="h">#</span>' + esc(t) : 'all'}</span><span class="n">${n}</span></button>`;
   rail.innerHTML = btn('', items.length, !tagFilter) + tags.map(t => btn(t, counts[t], tagFilter === t)).join('') + (tagFilter && !counts[tagFilter] ? btn(tagFilter, 0, true) : '');
 }
+// A list of a thousand papers takes over a second to draw: the first hundred go up at once and the rest follow in
+// slices, unless you are already somewhere down that same list, where a shorter page would move under you.
+const SLICE = 100;
+let drawing = 0, drawnList = '';
+function drawFeed(L, rows, tail) {  // rows: functions returning HTML
+  const mineNow = drawing, list = [kindFilter, tagFilter, paperWindow, feedQuery].join('|');
+  let n = rows.length > 2 * SLICE && !(list === drawnList && window.scrollY > 0) ? SLICE : rows.length;
+  drawnList = list;
+  L.innerHTML = rows.slice(0, n).map(f => f()).join('') + (n < rows.length ? '' : tail);
+  const next = () => {
+    if (mineNow !== drawing || view !== 'feed') return;  // drawn anew since, or gone elsewhere
+    const part = rows.slice(n, n += SLICE).map(f => f()).join('');
+    L.insertAdjacentHTML('beforeend', part + (n < rows.length ? '' : tail));
+    if (n < rows.length) setTimeout(next, 0); else { restoreThreads(); restoreInspire(); restoreCur(); fillInspire(); }
+  };
+  if (n < rows.length) setTimeout(next, 0);
+}
+
 function renderFeed() {
   const s = data.settings;
-  $('#when').textContent = data.refreshing ? 'refreshing…' : data.last_refresh ? 'updated ' + ago(data.last_refresh) + ' ago' : 'loading…';
+  drawing++;
+  $('#when').textContent = whenLabel();
   const inboxChip = (data.inbox.length || kindFilter === 'inbox') ? `<button data-f="inbox" class="${kindFilter === 'inbox' ? 'on' : ''}">inbox${data.inbox.length ? ' · ' + data.inbox.length : ''}</button>` : '';
   const recCards = (data.recs && data.recs.cards) || [];
   const recChip = (recCards.length || kindFilter === 'recs') ? `<button data-f="recs" class="${kindFilter === 'recs' ? 'on' : ''}">from friends${recCards.length ? ' · ' + recCards.length : ''}</button>` : '';
@@ -551,24 +598,26 @@ function renderFeed() {
       .sort((a, b) => a.d !== b.d ? (a.d > b.d ? -1 : 1) : (a.kw - b.kw || a.r - b.r || a.n - b.n)).map(x => x.i);
   }
   const ytOffer = q && (kindFilter === 'all' || kindFilter === 'yt') ? `<div class="offer meta">not in what you follow? <button class="link" data-a="yt-search">search YouTube for “${esc(feedQuery)}”</button></div>` : '';
+  if (papers && !feedKinds.arxiv) { L.innerHTML = '<div class="empty">reading the papers…</div>'; return; }
   if (!items.length) {
     const n = Object.values(data.counts).reduce((a, b) => a + b, 0);
     L.innerHTML = `<div class="empty">${q ? 'nothing you follow matches' : n ? (data.last_refresh ? (papers && paperWindow ? 'no papers in this window' : papers ? 'no papers yet — follow a category or author in <b>following</b>' : 'nothing here') : 'fetching your sources…') : 'you are not following anything yet — open <b>following</b> to import or search'}</div>` + ytOffer;
     return;
   }
-  let html = '', day = null, dayPapers = [];
-  const flushPapers = () => { if (dayPapers.length) { html += digest(dayPapers); dayPapers = []; } };
+  const rows = [], labels = {};
+  let day = null, dayPapers = [];
+  const flushPapers = () => { if (dayPapers.length) { const l = dayPapers; rows.push(() => digest(l)); dayPapers = []; } };
   for (const i of items) {
-    const d = papers ? listingLabel(listDay(i)) : dayLabel(i.ts);
-    if (d !== day) { flushPapers(); html += `<div class="day">${papers ? 'listing of ' : ''}${esc(d)}</div>`; day = d; }
+    const d = papers ? (labels[listDay(i)] ||= listingLabel(listDay(i))) : dayLabel(i.ts);
+    if (d !== day) { flushPapers(); rows.push(() => `<div class="day">${papers ? 'listing of ' : ''}${esc(d)}</div>`); day = d; }
     if (kindFilter === 'all' && i.kind === 'arxiv') { dayPapers.push(i); continue; }  // papers fold into one calm line per day in "all"
-    html += article(i);
+    rows.push(() => article(i));
   }
   flushPapers();
   const shown = data.items.filter(i => i.kind === kindFilter).length, total = (data.total || {})[kindFilter] || 0;
   const more = !papers && total > shown ? `<div class="loadmore"><button id="loadmore" class="link">load more · ${shown} of ${total} ${KIND_LABEL[kindFilter] || ''}</button></div>`
     : kindFilter === 'yt' && !q ? `<div class="loadmore"><button id="ytolder" class="link">load more · older videos from your channels</button></div>` : '';
-  L.innerHTML = html + ytOffer + more;
+  drawFeed(L, rows, ytOffer + more);
 }
 
 async function searchYouTube() {
@@ -605,19 +654,20 @@ function srcBtn(i) {
 function recLine(i) {
   const by = data.recs && data.recs.by_id && data.recs.by_id[i.id];
   if (!by || !by.length) return '';
-  return by.map(b => `<div class="rec"><b>${esc(b.who)}</b> recommends this${b.note ? ': ' + esc(b.note) : ''} · ${ago(b.ts)} ago · ${b.thanked ? '<span>thanked</span>' : `<button data-a="thanks" data-msg="${b.msg_id}">thanks</button>`}</div>`).join('');
+  return by.map(b => `<div class="rec"><b>${esc(b.who)}</b> recommends this${b.note ? ': ' + esc(b.note) : ''} · ${agoS(b.ts)} ago · ${b.thanked ? '<span>thanked</span>' : `<button data-a="thanks" data-msg="${b.msg_id}">thanks</button>`}</div>`).join('');
 }
 function discLine(i) {
   const d = data.discussions && data.discussions[i.id];
   if (!d) return recLine(i);
   const open = threads.has('id:' + i.id);
-  return recLine(i) + `<div class="disc">${esc(d.people.slice(0, 3).join(', '))}${d.people.length > 3 ? ' and others' : ''} talk about this in #${esc(d.stream || data.zulip.stream)} · ${d.count} message${d.count > 1 ? 's' : ''} · last ${ago(d.last_ts)} ago · <button data-a="disc" data-topic="${esc(d.topic)}" data-stream="${esc(d.stream || '')}">${open ? 'close' : 'open'} discussion</button></div>`;
+  return recLine(i) + `<div class="disc">${esc(d.people.slice(0, 3).join(', '))}${d.people.length > 3 ? ' and others' : ''} talk about this in #${esc(d.stream || data.zulip.stream)} · ${d.count} message${d.count > 1 ? 's' : ''} · last ${agoS(d.last_ts)} ago · <button data-a="disc" data-topic="${esc(d.topic)}" data-stream="${esc(d.stream || '')}">${open ? 'close' : 'open'} discussion</button></div>`;
 }
 function zulipTopicUrl(topic, stream) {
   const z = data.zulip || {}, enc = s => encodeURIComponent(s).replace(/%/g, '.');
   return `${z.site}/#narrow/stream/${enc(stream || z.stream)}/topic/${enc(topic)}`;
 }
 
+let mine = new Set(), mineOf = null;  // the authors you follow, in lower case
 function article(i) {
   const sn = seen.has(i.id), sv = saved.has(i.id), fold = itemFold.get(i.id);
   const tags = (i.tags || []).map(t => `<span class="tag">${esc(t)}</span>`).join('');
@@ -630,7 +680,7 @@ function article(i) {
     const nothumb = data.settings.hide_thumbnails;
     return `<article class="${cls}${nothumb ? ' nothumb' : ''}" data-id="${esc(i.id)}">${nothumb ? '' : `<img loading="lazy" src="/thumb/${esc(i.id)}" alt="">`}
       <div><p class="t">${esc(calm(i.title))}</p>
-      <div class="by">${srcBtn(i)} · ${i.dur != null ? dur(i.dur) + ' · ' : ''}${ago(i.ts)} ago${i.short ? ' · short' : ''}${tags}</div>
+      <div class="by">${srcBtn(i)} · ${i.dur != null ? dur(i.dur) + ' · ' : ''}${agoS(i.ts)} ago${i.short ? ' · short' : ''}${tags}</div>
       <div class="acts"><button data-a="play">▶ play</button><button data-a="dl" class="sec">↓ download</button>${saveBtn}${seenBtn}</div>${discLine(i)}</div></article>`;
   }
   if (i.kind === 'tw') {
@@ -641,14 +691,14 @@ function article(i) {
     const rt = (i.title || '').match(/^RT by (@\w+): ([\s\S]*)$/), rp = (i.title || '').match(/^R to (@\w+): ([\s\S]*)$/);
     const me = (i.author || '').replace(/^@/, '').toLowerCase();
     // the post being answered, or quoted, sits right above the post: a reply without its context is half a sentence
-    const ctx = (c, label) => c ? `<div class="ctx"><span class="meta">${label} <button class="src" data-src="tw|${esc(c.user)}" title="their profile">${esc(c.name || '@' + c.user)}</button> @${esc(c.user)}${c.media ? ' · has media' : ''} · <a href="${esc(c.link)}" target="_blank" rel="noopener">${c.ts ? ago(c.ts) + ' ago' : 'open ↗'}</a> · <button class="link" data-a="twgo" data-url="${esc(c.link)}">see it</button></span><div class="ctxt${(c.text || '').length > 300 ? ' long' : ''}">${linkify(c.text, c.links)}</div>${(c.text || '').length > 300 ? '<button class="more" data-a="more">more</button>' : ''}</div>` : '';
+    const ctx = (c, label) => c ? `<div class="ctx"><span class="meta">${label} <button class="src" data-src="tw|${esc(c.user)}" title="their profile">${esc(c.name || '@' + c.user)}</button> @${esc(c.user)}${c.media ? ' · has media' : ''} · <a href="${esc(c.link)}" target="_blank" rel="noopener">${c.ts ? agoS(c.ts) + ' ago' : 'open ↗'}</a> · <button class="link" data-a="twgo" data-url="${esc(c.link)}">see it</button></span><div class="ctxt${(c.text || '').length > 300 ? ' long' : ''}">${linkify(c.text, c.links)}</div>${(c.text || '').length > 300 ? '<button class="more" data-a="more">more</button>' : ''}</div>` : '';
     const context = ctx(i.parent, i.parent && i.parent.user === me ? 'continuing their thread:' : 'replying to') + ctx(i.quote, 'quoting');
     const text = rt ? `<span class="rt">reposted ${esc(rt[1])}</span>${linkify(rt[2], i.links)}` : rp ? (i.parent ? linkify(rp[2], i.links) : `<span class="rt">replying to ${esc(rp[1])}</span>${linkify(rp[2], i.links)}`) : linkify(i.title, i.links);
     const threadBtn = `<button data-a="twthread" class="${i.convo || i.reply_to || rp ? '' : 'sec'}">${i.thread ? 'replies' : 'thread'}</button>`;
     const inthread = i.thread ? `<div class="inthread"><button class="link" data-a="inthread">▸ the thread goes on: ${i.thread.length} more post${i.thread.length === 1 ? '' : 's'}</button><div class="inposts">${i.thread.map((p, k) => twPost({ ...p, user: me, name: (i.author || '').replace(/^@/, ''), text: (p.title || '').replace(/^R to @\w+: /, ''), links: p.links }, 'after', `${k + 2}/`)).join('')}</div></div>` : '';
     const long = (i.title || '').length > 420;
     return `<article class="${cls}${thumb ? ' withthumb' : ''}" data-id="${esc(i.id)}">${thumb}<div>
-      <div class="by">${srcBtn(i)} · ${i.thread ? `a thread of ${i.thread.length + 1} posts · started ${ago(i.thread_started)} ago · last ${ago(i.ts)} ago` : ago(i.ts) + ' ago'}${tags}</div>${context}
+      <div class="by">${srcBtn(i)} · ${i.thread ? `a thread of ${i.thread.length + 1} posts · started ${agoS(i.thread_started)} ago · last ${agoS(i.ts)} ago` : agoS(i.ts) + ' ago'}${tags}</div>${context}
       <div class="tweet${long ? ' long' : ''}">${text}</div>${long ? '<button class="more" data-a="more">more</button>' : ''}${photos(i.photos)}${inthread}
       <div class="acts">${foldBtn}${playBtns}${threadBtn}${i.cid === 'inbox' ? `<a href="${esc(i.link)}" target="_blank" rel="noopener" class="faint">open ↗</a>` : ''}${saveBtn}${seenBtn}</div>${discLine(i)}</div></article>`;
   }
@@ -658,14 +708,14 @@ function article(i) {
     const playBtns = i.video ? `<button data-a="playurl">▶ play${i.dur ? ' · ' + dur(i.dur) : ''}</button><button data-a="dlurl" class="sec">↓ download</button>` : '';
     const long = (i.title || '').length > 420;
     return `<article class="${cls}${thumb ? ' withthumb' : ''}" data-id="${esc(i.id)}">${thumb}<div>
-      <div class="by"><b>${esc(i.name || i.author || '')}</b>${i.name && i.author ? ' · ' + esc(i.author) : ''} · instagram · ${ago(i.ts)} ago${tags}</div>
+      <div class="by"><b>${esc(i.name || i.author || '')}</b>${i.name && i.author ? ' · ' + esc(i.author) : ''} · instagram · ${agoS(i.ts)} ago${tags}</div>
       <div class="tweet${long ? ' long' : ''}">${esc(i.title)}</div>${long ? '<button class="more" data-a="more">more</button>' : ''}
       <div class="acts">${foldBtn}${playBtns}<a href="${esc(i.link)}" target="_blank" rel="noopener" class="faint">open ↗</a>${saveBtn}${seenBtn}</div>${discLine(i)}</div></article>`;
   }
   if (i.kind === 'rss') {
     return `<article class="${cls}" data-id="${esc(i.id)}"><div>
       <p class="t"><a href="${esc(i.link)}" target="_blank" rel="noopener">${esc(i.title)}</a></p>
-      <div class="by">${srcBtn(i)}${i.by && i.by !== i.author ? ' · ' + esc(i.by) : ''} · ${ago(i.ts)} ago${tags}</div>
+      <div class="by">${srcBtn(i)}${i.by && i.by !== i.author ? ' · ' + esc(i.by) : ''} · ${agoS(i.ts)} ago${tags}</div>
       ${i.desc ? `<div class="desc">${esc(i.desc)}</div>${i.desc.length > 180 ? '<button class="more" data-a="more">more</button>' : ''}` : ''}
       <div class="acts">${foldBtn}<a href="${esc(i.link)}" target="_blank" rel="noopener">open ↗</a>${saveBtn}${seenBtn}</div>${discLine(i)}</div></article>`;
   }
@@ -674,7 +724,7 @@ function article(i) {
       <p class="t">${esc(i.title)}</p><div class="by">${esc(i.author || '')}${i.author ? ' · ' : ''}a source, not a single item</div></div></article>`;
   }
   if (i.kind === 'arxiv') {
-    const mine = new Set((data.arxiv_authors || []).map(a => a.toLowerCase()));
+    if (mineOf !== data.arxiv_authors) { mineOf = data.arxiv_authors; mine = new Set((mineOf || []).map(a => a.toLowerCase())); }
     const authors = (i.authors || []).map(a => `<button data-author="${esc(a)}" class="${mine.has(a.toLowerCase()) ? 'me' : ''}">${esc(a)}</button>`).join(', ');
     const cats = `<span class="cats"><span class="p">${esc(i.primary)}</span>${(i.cats || []).filter(c => c !== i.primary).slice(0, 3).map(c => ' ' + esc(c)).join('')}</span>`;
     const atype = i.announce_type === 'cross' ? ' · <span class="atype">cross-list</span>' : i.announce_type === 'replace' ? ' · <span class="atype">replacement</span>' : '';
@@ -692,13 +742,21 @@ function article(i) {
   return '';
 }
 
+function markShown(id) {  // in the feed a mark changes a class and two labels of one item, not the list
+  const sn = seen.has(id), sv = saved.has(id);
+  document.querySelectorAll(`#list article[data-id="${CSS.escape(id)}"]`).forEach(a => {
+    a.classList.toggle('seen', sn);
+    const label = (what, text) => { const b = a.querySelector(`[data-a="${what}"]`); if (b) b.textContent = text; };
+    label('seen', sn ? 'unmark' : 'mark seen'); label('save', sv ? 'unsave' : 'save');
+  });
+}
 async function setMark(id, field, on) {
   const item = findItem(id);
   const set = field === 'saved' ? saved : seen;
   on ? set.add(id) : set.delete(id);
   if (field === 'seen' && item && item.thread_ids) { item.thread_ids.forEach(t => on ? seen.add(t) : seen.delete(t)); api('/api/mark', { ids: item.thread_ids, field, on }).catch(() => {}); }
   if (field === 'saved') { if (on && item) savedItems[id] = { ...item, saved_at: Date.now() / 1000 }; else delete savedItems[id]; }
-  render();
+  if (view === 'feed' && !(field === 'seen' && data.settings.hide_seen)) markShown(id); else render();
   const snap = item && snapshot(item);
   try { await api('/api/mark', { id, field, on, item: snap }); }
   catch (e) { toast('could not save: ' + e.message); }
@@ -776,7 +834,7 @@ function twPost(t, cls = '', num = '', tag = '') {
   const vid = t.video ? `<button data-a="tw-play" data-url="${esc(t.mp4 || t.link)}">▶ play${t.dur ? ' · ' + dur(t.dur) : ''}</button>` : (t.media && !(t.photos || []).length ? '<span class="meta">has media · </span>' : '');
   const go = cls === 'cur' ? '' : `<button data-a="twgo" data-url="${esc(t.link)}" class="sec">open</button>`;
   const long = (t.text || '').length > 420;
-  return `<div class="twpost ${cls}"><div class="who">${num ? `<span class="n">${num}</span> ` : ''}<button class="src" data-src="tw|${esc(t.user)}" title="their profile"><b>${esc(t.name || '@' + t.user)}</b></button> <span class="meta">@${esc(t.user)} · <a href="${esc(t.link)}" target="_blank" rel="noopener">${ago(t.ts)} ago</a>${tag ? ' · ' + tag : ''}</span></div>
+  return `<div class="twpost ${cls}"><div class="who">${num ? `<span class="n">${num}</span> ` : ''}<button class="src" data-src="tw|${esc(t.user)}" title="their profile"><b>${esc(t.name || '@' + t.user)}</b></button> <span class="meta">@${esc(t.user)} · <a href="${esc(t.link)}" target="_blank" rel="noopener">${agoS(t.ts)} ago</a>${tag ? ' · ' + tag : ''}</span></div>
     <div class="tweet${long ? ' long' : ''}">${linkify(t.text, t.links)}</div><button class="more${long ? ' always' : ''}" data-a="more">more</button>${photos(t.photos)}${vid || go ? `<div class="acts">${vid}${go}</div>` : ''}</div>`;
 }
 const twOpen = new Map();  // article id → {stack, cur, box}: open X thread boxes survive a re-render of the list
@@ -1850,4 +1908,4 @@ const srcHash = location.hash.match(/^#source\/(\w+)\/(.+)$/);
 if (srcHash) setTimeout(() => openSource(srcHash[1], decodeURIComponent(srcHash[2])), 0);
 load();
 if (view === 'following') { loadSubs(); loadSync(); }
-setInterval(() => { if (view === 'feed' && !axResults) load(); else if (view === 'talk' && !talkSearch) { talkTopics = {}; load(); } }, 60000);
+setInterval(() => { if (view === 'feed' && !axResults) load(true); else if (view === 'talk' && !talkSearch) { talkTopics = {}; load(); } }, 60000);
