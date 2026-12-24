@@ -171,7 +171,7 @@ Every push to main is built by GitHub and published as the rolling **latest** re
 
 ```
 pip install pyinstaller yt-dlp pywebview pystray pillow
-python -m PyInstaller --noconfirm --clean --onefile --windowed --name feedel --add-data "web;web" --collect-submodules yt_dlp --collect-all webview --collect-submodules pystray --collect-submodules PIL feedel.py
+python -m PyInstaller --noconfirm --clean --onefile --windowed --name feedel --icon web/icon.ico --add-data "web;web" --collect-submodules yt_dlp --collect-all webview --collect-submodules pystray --collect-submodules PIL feedel.py
 ```
 
 `dist\feedel.exe` is self-contained: the page, yt-dlp, the window libraries and everything else are inside (`--collect-all webview` is pywebview; leave the three window packages out of both lines for a browser-only build). It writes `feedel.db` and `feedel.log` next to itself, so put it in its own folder. It has no console window; *Settings → quit feedel* stops it, as does *quit* in the tray menu when it runs in its own window. If no `yt-dlp.exe` is installed, mpv streams through the exe itself, which answers as yt-dlp when asked. Windows SmartScreen will warn once about an unsigned program; some antivirus products dislike single-file PyInstaller builds, in which case drop `--onefile` and ship the `dist\feedel` folder instead.

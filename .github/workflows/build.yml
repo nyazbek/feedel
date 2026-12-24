@@ -39,7 +39,7 @@ jobs:
           echo "{\"sha\": \"${GITHUB_SHA}\", \"short\": \"${GITHUB_SHA::7}\", \"date\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\", \"ref\": \"${GITHUB_REF_NAME}\"}" > web/build.json
           cat web/build.json
       - name: build
-        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name feedel --add-data "web${{ matrix.sep }}web" --collect-submodules yt_dlp --collect-all webview --collect-submodules pystray --collect-submodules PIL feedel.py
+        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name feedel --icon web/icon.ico --add-data "web${{ matrix.sep }}web" --collect-submodules yt_dlp --collect-all webview --collect-submodules pystray --collect-submodules PIL feedel.py
       - name: smoke test (serves the page and answers as yt-dlp)
         shell: bash
         run: |

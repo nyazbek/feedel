@@ -5287,14 +5287,9 @@ def show_running_window(port, link=None):
         return False
 
 def tray_image():
-    """A 64x64 icon drawn here, not shipped: a dark rounded square with three pale lines, a quiet list."""
-    from PIL import Image, ImageDraw
-    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    d.rounded_rectangle((4, 4, 59, 59), radius=14, fill=(43, 43, 43, 255))
-    for y in (20, 31, 42):
-        d.rounded_rectangle((17, y, 47, y + 4), radius=2, fill=(233, 228, 216, 255))
-    return img
+    """feedel's icon, the same file the executable carries: three lines of a feed, each shorter, the last one a dot."""
+    from PIL import Image
+    return Image.open(os.path.join(WEB, "icon.ico")).convert("RGBA")
 
 def window_geometry():
     """Saved size and position, checked against the screens that exist now (a monitor may have gone)."""
@@ -5417,7 +5412,7 @@ def run_window(port, path=""):
 # ---------------------------------------------------------------- web
 
 MIME = {".html": "text/html; charset=utf-8", ".js": "application/javascript; charset=utf-8",
-        ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2"}
+        ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".woff2": "font/woff2"}
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):  # quiet
@@ -5477,8 +5472,8 @@ class Handler(BaseHTTPRequestHandler):
         p = urlparse(self.path)
         q = parse_qs(p.query)
         try:
-            if p.path in ("/", "/index.html", "/app.js", "/style.css"):
-                name = "index.html" if p.path == "/" else p.path[1:]
+            if p.path in ("/", "/index.html", "/app.js", "/style.css", "/icon.svg", "/icon.ico", "/favicon.ico"):
+                name = {"/": "index.html", "/favicon.ico": "icon.ico"}.get(p.path) or p.path[1:]
                 with open(os.path.join(WEB, name), "rb") as f:
                     return self._send(f.read(), MIME[os.path.splitext(name)[1]])
             if p.path == "/api/items":  # ?limits=tw:240,yt:120 — how many of each kind the page is showing
