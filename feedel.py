@@ -2171,8 +2171,13 @@ def refresh(force=False, kinds=None):
         log("refreshing…" + (f" ({', '.join(KIND_NAMES[k] for k in kinds)}, on request)" if kinds else " (everything, on request)" if force else ""))
         if not kinds or "yt" in kinds:
             sync_accounts(force)
+        # X only on request when so set: the half-hourly round leaves it alone, the refresh button (or the X tab's) fetches it
+        x_now = "tw" in kinds if kinds else force or not CONFIG["twitter"].get("on_demand")
         if (not kinds or "tw" in kinds) and time.time() - TW_PROBE["at"] > 6 * 3600 and CONFIG["twitter"].get("users"):
-            tw_instances_refresh()
+            if x_now:
+                tw_instances_refresh()
+            else:  # trying the mirrors takes up to a minute: a round without X does not wait for it
+                threading.Thread(target=tw_instances_refresh, daemon=True).start()
         threading.Thread(target=zulip_fetch_stream, daemon=True).start()
         threading.Thread(target=zulip_fetch_dms, daemon=True).start()
         threading.Thread(target=ig_fetch_dms, daemon=True).start()
@@ -2183,8 +2188,7 @@ def refresh(force=False, kinds=None):
                 if k == "yt" and s.get("id"):
                     s["newest"] = max(s.get("newest") or 0, newest.get((k, s["id"])) or 0) or None
             subs = [(k, s) for k, s in all_subs() if (not s.get("muted") or k == "yt") and (not kinds or k in kinds)]
-            # X only on request when so set: the half-hourly round leaves it alone, the refresh button (or the X tab's) fetches it
-            if CONFIG["twitter"].get("on_demand") and not force and not kinds:
+            if not x_now:
                 subs = [(k, s) for k, s in subs if k != "tw"]
             jobs = [(k, s) for k, s in subs if force or due(k, s, t0)]
             # X, feeds and arXiv first (a handful of sources, each a chip of its own); within a kind the sources that
