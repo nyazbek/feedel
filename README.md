@@ -6,7 +6,7 @@ A local, distraction-free reader for the YouTube channels, X accounts, Substack 
 
 ## Run it
 
-Either double-click `feedel.exe` (see *Building the executable*), or:
+Download [feedel-windows.exe](https://github.com/nyazbek/feedel/releases/download/latest/feedel-windows.exe) (or [feedel-macos](https://github.com/nyazbek/feedel/releases/download/latest/feedel-macos)), put it in a folder of its own and double-click it; to build it yourself see *Building the executable*. Or, from the source:
 
 ```
 winget install -e --id shinchiro.mpv   # installs to C:\Program Files\MPV Player
