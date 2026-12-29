@@ -1,17 +1,17 @@
 /* feedel front-end. Talks only to localhost; every YouTube image is proxied by the server. */
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const KIND_LABEL = { yt: 'videos', tw: 'tweets', rss: 'posts', arxiv: 'papers', ig: 'reels' };
+const KIND_LABEL = { yt: 'videos', tw: 'tweets', rss: 'posts', arxiv: 'papers', ig: 'reels', album: 'albums' };
 const KIND_ONE = { yt: 'channel', tw: 'account', rss: 'feed', arxiv: 'query' };
 
-let view = 'feed', kindFilter = 'yt', tagFilter = null, paperWindow = 1, axResults = null, feedQuery = '', ytResults = null;
+let view = 'feed', kindFilter = 'yt', tagFilter = null, paperWindow = 1, axResults = null, feedQuery = '', ytResults = null, albumResults = null;
 try { const k = localStorage.getItem('kind'); if (['yt', 'tw', 'rss', 'arxiv'].includes(k)) kindFilter = k; } catch (e) { /* ignore */ }
 const limits = {};  // kind → how many items of it the page is showing; "load more" raises it
 let paperTypes = { new: true, cross: true, replace: false };  // what arXiv announced; replacements are off until asked for
 const ANNOUNCE_RANK = { new: 0, cross: 1, replace: 2 };
 let kwre = null;  // the keyword watches, as one regex, rebuilt at each render
 let curId = null, curIndex = -1;  // the item the keyboard is on
-const SNAP_KEYS = ['kind', 'id', 'cid', 'title', 'author', 'authors', 'ts', 'updated', 'dur', 'tags', 'desc', 'link', 'pdf', 'cats', 'primary', 'by', 'comment', 'announce_date', 'announce_type', 'replaced', 'thread', 'thread_ids', 'thread_started', 'photos', 'video', 'mp4', 'thumb'];
+const SNAP_KEYS = ['kind', 'id', 'cid', 'title', 'author', 'authors', 'ts', 'updated', 'dur', 'tags', 'desc', 'link', 'pdf', 'cats', 'primary', 'by', 'comment', 'announce_date', 'announce_type', 'replaced', 'thread', 'thread_ids', 'thread_started', 'photos', 'video', 'mp4', 'thumb', 'year', 'release'];
 let libKind = 'all', libTag = null;
 let data = null, subs = null;
 let loadSig = '', refreshPoll = null, refreshPolls = 0;  // while the server is refreshing, the feed is re-read every 3 s
@@ -501,7 +501,7 @@ function renderSource() {
 
 function kindChips(active, counts, extraTags, activeTag, prefix) {
   const chips = prefix === 'lib' ? [`<button data-${prefix}f="all" class="${active === 'all' ? 'on' : ''}">all</button>`] : [];
-  for (const k of ['yt', 'tw', 'rss', 'arxiv', 'ig']) if (counts[k] || (prefix === '' && k !== 'ig')) chips.push(`<button data-${prefix}f="${k}" class="${active === k ? 'on' : ''}">${KIND_LABEL[k]}</button>`);
+  for (const k of ['yt', 'tw', 'rss', 'arxiv', 'ig', 'album']) if (counts[k] || (prefix === '' && k !== 'ig' && k !== 'album')) chips.push(`<button data-${prefix}f="${k}" class="${active === k ? 'on' : ''}">${KIND_LABEL[k]}</button>`);
   if (prefix !== '') chips.push(...extraTags.map(t => `<button data-${prefix}tag="${esc(t)}" class="tag ${activeTag === t ? 'on' : ''}">${esc(t)}</button>`));
   return chips.join('');
 }
@@ -712,6 +712,13 @@ function article(i) {
       <div class="tweet${long ? ' long' : ''}">${esc(i.title)}</div>${long ? '<button class="more" data-a="more">more</button>' : ''}
       <div class="acts">${foldBtn}${playBtns}<a href="${esc(i.link)}" target="_blank" rel="noopener" class="faint">open ↗</a>${saveBtn}${seenBtn}</div>${discLine(i)}</div></article>`;
   }
+  if (i.kind === 'album') {  // found on YouTube Music: played whole in your player, and never "seen"
+    const thumb = i.thumb && !data.settings.hide_thumbnails ? `<img loading="lazy" src="/img?u=${encodeURIComponent(i.thumb)}" alt="">` : '';
+    return `<article class="album${thumb ? ' withthumb' : ''}${fold ? ' ' + fold : ''}" data-id="${esc(i.id)}">${thumb}<div>
+      <p class="t">${esc(i.title)}</p>
+      <div class="by">${[i.author, i.year, i.release].filter(Boolean).map(esc).join(' · ')}</div>
+      <div class="acts"><button data-a="playalbum">▶ play</button>${saveBtn}</div>${discLine(i)}</div></article>`;
+  }
   if (i.kind === 'rss') {
     return `<article class="${cls}" data-id="${esc(i.id)}"><div>
       <p class="t"><a href="${esc(i.link)}" target="_blank" rel="noopener">${esc(i.title)}</a></p>
@@ -765,7 +772,7 @@ async function setMark(id, field, on) {
 /* ------------------------------------------------------------ share to Zulip */
 
 function itemLink(i) { return i.kind === 'yt' ? 'https://www.youtube.com/watch?v=' + i.id : (i.link || i.id); }
-function findItem(id) { return data.items.find(i => i.id === id) || (axResults || []).find(i => i.id === id) || (ytResults || []).find(i => i.id === id) || (data.inbox || []).find(i => i.id === id) || ((data.recs && data.recs.cards) || []).map(c => c.item).find(i => i.id === id) || savedItems[id]; }
+function findItem(id) { return data.items.find(i => i.id === id) || (axResults || []).find(i => i.id === id) || (ytResults || []).find(i => i.id === id) || (albumResults || []).find(i => i.id === id) || (data.inbox || []).find(i => i.id === id) || ((data.recs && data.recs.cards) || []).map(c => c.item).find(i => i.id === id) || savedItems[id]; }
 function snapshot(item) { return Object.fromEntries(Object.entries(item).filter(([k]) => SNAP_KEYS.includes(k))); }
 
 function openShare(art) {
@@ -994,11 +1001,23 @@ async function searchArxiv() {
 
 /* ------------------------------------------------------------ library */
 
+async function searchAlbums() {
+  const q = $('#albumq').value.trim(); if (!q) return;
+  $('#liblist').innerHTML = '<div class="empty">asking YouTube Music…</div>';
+  try { albumResults = await api('/api/ytm/search?q=' + encodeURIComponent(q)); albumResults.q = q; }
+  catch (e) { albumResults = null; toast(e.message, 5000); }
+  render();
+}
 function renderLibrary() {
   const items = Object.values(savedItems).filter(i => i.title).sort((a, b) => (b.saved_at || 0) - (a.saved_at || 0));
   const counts = {}; items.forEach(i => counts[i.kind] = (counts[i.kind] || 0) + 1);
   const tags = [...new Set(items.flatMap(i => i.tags_mine || []))].sort();
   $('#libchips').innerHTML = kindChips(libKind, counts, tags, libTag, 'lib');
+  if (albumResults) {  // a deliberate search on YouTube Music, in place of the library until you go back
+    $('#liblist').innerHTML = `<div class="day">from YouTube Music · ${esc(albumResults.q)} · <button class="link" data-a="album-clear">back to your library</button></div>`
+      + (albumResults.length ? albumResults.map(i => article(i).replace('</article>', (savedItems[i.id] ? libFields(savedItems[i.id]) : '') + '</article>')).join('') : '<div class="empty">YouTube Music found nothing for that</div>');
+    return;
+  }
   const q = $('#libsearch').value.trim().toLowerCase();
   const shown = items.filter(i => (libKind === 'all' || i.kind === libKind) && (!libTag || (i.tags_mine || []).includes(libTag))
     && (!q || [i.title, i.author, i.desc, i.note, ...(i.authors || []), ...(i.tags_mine || [])].some(x => (x || '').toLowerCase().includes(q))));
@@ -1673,7 +1692,7 @@ document.addEventListener('click', async e => {
   if (who && !e.target.closest('a, button')) { const card = who.parentElement; foldMsg(card, !card.classList.contains('folded')); return; }
   const b = e.target.closest('button');
   if (!b) return;
-  if (b.dataset.v) { view = b.dataset.v; location.hash = view === 'feed' ? '' : view; render(); if (view === 'following') { loadSubs(); loadSync(); } else load(); return; }
+  if (b.dataset.v) { view = b.dataset.v; albumResults = null; location.hash = view === 'feed' ? '' : view; render(); if (view === 'following') { loadSubs(); loadSync(); } else load(); return; }
   if (b.id && b.id.startsWith('fr-')) { friendsClick(b); return; }
   if (b.id === 'compact') { setCompact(!document.body.classList.contains('compact')); return; }
   if (b.dataset.st) { showSettingsTab(b.dataset.st); return; }
@@ -1721,8 +1740,10 @@ document.addEventListener('click', async e => {
   }
   if (b.dataset.a === 'src-follow') { const s = src.sub; b.disabled = true; b.textContent = 'adding…'; try { await followRef(s.id, s.kind, s.name); await openSource(s.kind, s.id); } catch (err) { toast(err.message); b.disabled = false; b.textContent = 'follow'; } return; }
   if (b.dataset.tag !== undefined) { tagFilter = (!b.dataset.tag || tagFilter === b.dataset.tag) ? null : b.dataset.tag; render(); return; }
-  if (b.dataset.libf) { libKind = b.dataset.libf; render(); return; }
-  if (b.dataset.libtag !== undefined) { libTag = libTag === b.dataset.libtag ? null : b.dataset.libtag; render(); return; }
+  if (b.id === 'albumbtn') { const f = $('#albumform'); f.hidden = !f.hidden; if (!f.hidden) $('#albumq').focus(); return; }
+  if (b.dataset.a === 'album-clear') { albumResults = null; render(); return; }
+  if (b.dataset.libf) { albumResults = null; libKind = b.dataset.libf; render(); return; }
+  if (b.dataset.libtag !== undefined) { albumResults = null; libTag = libTag === b.dataset.libtag ? null : b.dataset.libtag; render(); return; }
   if (b.dataset.w !== undefined) { paperWindow = +b.dataset.w; axResults = null; render(); return; }
   if (b.dataset.pt !== undefined) { paperTypes[b.dataset.pt] = !paperTypes[b.dataset.pt]; render(); return; }
   if (b.id === 'helpbtn') { toggleHelp(); return; }
@@ -1814,6 +1835,7 @@ document.addEventListener('click', async e => {
   if (b.dataset.a === 'search-author') { const a = art.querySelector('.menu').dataset.author; kindFilter = 'arxiv'; $('#ax_author').value = a; $('#ax_q').value = ''; $('#ax_from').value = $('#ax_to').value = ''; render(); searchArxiv(); window.scrollTo(0, 0); return; }
   if (b.dataset.a === 'seen') return setMark(id, 'seen', !seen.has(id));
   if (b.dataset.a === 'save') return setMark(id, 'saved', !saved.has(id));
+  if (b.dataset.a === 'playalbum') { try { toast(await api('/api/play_url', { url: id })); } catch (err) { toast(err.message); } return; }
   if (b.dataset.a === 'playurl' || b.dataset.a === 'dlurl') {
     const it = findItem(id);
     try { toast(await api(b.dataset.a === 'playurl' ? '/api/play_url' : '/api/dl_url', { url: (b.dataset.a === 'playurl' && it.mp4) || it.link })); if (b.dataset.a === 'playurl') { seen.add(id); render(); } }
@@ -1833,7 +1855,7 @@ document.addEventListener('input', e => {
   if (inp.id === 'feedsearch') { feedQuery = inp.value.trim(); ytResults = null; render(); return; }
   if (inp.id === 'fr-link' || inp.id === 'fr-organizer') { queueInviteSave(); return; }
   if (inp.id === 'addq') { const k = guessKind(inp.value.trim()); if (k && $('#addkind').value !== k) { $('#addkind').value = k; $('#addhint').textContent = HINTS[k]; } return; }
-  if (inp.id === 'libsearch') return renderLibrary();
+  if (inp.id === 'libsearch') { albumResults = null; return renderLibrary(); }
   if (inp.dataset.k && inp.closest('.person')) {
     const { kind, id } = inp.closest('.person').dataset;
     queueSubUpdate(kind, id, { [inp.dataset.k]: inp.value });
@@ -1848,6 +1870,7 @@ document.addEventListener('change', async e => {
 });
 $('#addf').addEventListener('submit', e => { e.preventDefault(); addOrSearch(); });
 $('#axsearch').addEventListener('submit', e => { e.preventDefault(); searchArxiv(); });
+$('#albumform').addEventListener('submit', e => { e.preventDefault(); searchAlbums(); });
 $('#talksearch').addEventListener('submit', e => { e.preventDefault(); searchTalk(); });
 $('#newtopic').addEventListener('submit', e => { e.preventDefault(); postTopic(); });
 $('#linkform').addEventListener('submit', async e => {

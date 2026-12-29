@@ -103,6 +103,9 @@ article.tw.withthumb{grid-template-columns:128px 1fr}
 article.ig{grid-template-columns:1fr}
 article.ig.withthumb{grid-template-columns:96px 1fr}
 article.ig img{width:96px;aspect-ratio:3/4}
+article.album{grid-template-columns:1fr}
+article.album.withthumb{grid-template-columns:96px 1fr}
+article.album img{width:96px;aspect-ratio:1}
 article.seen{opacity:.45}
 article.cur{background:var(--card);border-color:var(--line2);box-shadow:inset 3px 0 0 var(--acc)}
 article img{width:128px;aspect-ratio:16/9;object-fit:cover;background:var(--soft);border-radius:var(--r2);border:1px solid var(--line)}
@@ -236,7 +239,7 @@ article.digest .desc span{display:block;color:var(--mut)}
 #fr-mycode{font:12px ui-monospace,Menlo,Consolas,monospace;color:var(--mut)}
 
 /* ---- library, following, source pages */
-.lib{display:flex;flex-wrap:wrap;gap:6px 10px;margin-top:8px;font-size:13px;color:var(--mut)}
+.lib{grid-column:-2/-1;display:flex;flex-wrap:wrap;gap:6px 10px;margin-top:8px;font-size:13px;color:var(--mut)}
 .lib input{font-size:13px;padding:3px 9px}
 .lib input.tags{width:170px}.lib input.note{flex:1;min-width:200px}
 .lib .saved{color:var(--faint);font-size:12.5px}
@@ -335,7 +338,7 @@ body.compact article:not(.unfolded) .desc:not(.open),article.folded .desc:not(.o
 body.compact article:not(.unfolded) .photos,article.folded .photos,body.compact article:not(.unfolded) .ctx .ctxt,article.folded .ctx .ctxt{display:none}
 body.compact article:not(.unfolded) img,article.folded img{width:72px}
 body.compact article.yt:not(.unfolded),article.yt.folded{grid-template-columns:72px 1fr}
-body.compact article.tw.withthumb:not(.unfolded),article.tw.withthumb.folded{grid-template-columns:72px 1fr}
+body.compact article.tw.withthumb:not(.unfolded),article.tw.withthumb.folded,body.compact article.album.withthumb:not(.unfolded),article.album.withthumb.folded{grid-template-columns:72px 1fr}
 body.compact article:not(.unfolded) .acts,article.folded .acts{margin-top:4px}
 article.folded .abs,article.folded .twthread,article.folded .thread,article.folded .ctx,article.folded .authors{display:none}
 .acts button.foldbtn{color:var(--faint);padding:3px 6px;border-color:transparent!important;background:transparent!important;font-weight:400!important}

@@ -982,6 +982,38 @@ def yt_video_search(q):
                     "following": find_sub("yt", cid) is not None})
     return out[:20]
 
+YTM_ALBUMS = "EgWKAQIYAWoKEAkQChAFEAMQBA=="  # the "Albums" chip of YouTube Music's search; it holds EPs and singles too
+
+def ytm_album_search(q):
+    """Albums on YouTube Music, asked the way its own page asks (no login, no key). An album is known by its playlist
+    link, which is also what the player opens."""
+    client = {"clientName": "WEB_REMIX", "clientVersion": time.strftime("1.%Y%m%d.01.00", time.gmtime()), "hl": "en"}
+    body = json.dumps({"context": {"client": client}, "query": q, "params": YTM_ALBUMS}).encode()
+    found = json.loads(fetch("https://music.youtube.com/youtubei/v1/search?prettyPrint=false", timeout=20, data=body,
+                             headers={**YT_HEADERS, "Content-Type": "application/json", "Origin": "https://music.youtube.com"}))
+    out, seen = [], set()
+    for shelf in walk(found, "musicShelfRenderer"):
+        for row in shelf.get("contents") or []:
+            r = row.get("musicResponsiveListItemRenderer") or {}
+            pid = next((p.get("playlistId") for p in walk(r.get("overlay"), "watchPlaylistEndpoint")), None)
+            cols = [rtext(c.get("text")) for c in walk(r.get("flexColumns"), "musicResponsiveListItemFlexColumnRenderer")]
+            by = next((c for c in cols if " • " in c), "").split(" • ")  # "Album • Miles Davis • 1959"
+            title = next((c for c in cols if c and " • " not in c), "")
+            if not pid or not title or pid in seen:
+                continue
+            seen.add(pid)
+            year = by.pop() if re.fullmatch(r"\d{4}", by[-1]) else ""
+            thumbs = next(walk(r.get("thumbnail"), "thumbnails"), None) or []
+            link = "https://music.youtube.com/playlist?list=" + pid
+            out.append({"kind": "album", "id": link, "link": link, "title": title, "author": ", ".join(by[1:]), "year": year,
+                        "release": by[0].lower(), "thumb": next((t["url"] for t in thumbs if t.get("width", 0) >= 200), thumbs[-1]["url"] if thumbs else ""),
+                        "ts": 0, "desc": "", "tags": []})
+    return out
+
+def is_album(url):
+    """A link to an album on YouTube Music, as ytm_album_search() writes them."""
+    return url.startswith("https://music.youtube.com/playlist?list=")
+
 def subs_number(s):
     m = re.match(r"([\d.]+)\s*([KMB]?)", s or "")
     if not m:
@@ -4256,7 +4288,7 @@ def zulip_share(item, note="", topic="", stream="", recommend=False, to=()):
     mentioning each person in `to` (nobody mentioned = for everyone). Plain Zulip markdown, so LaTeX renders."""
     k = item.get("kind", "")
     title = (item.get("title") or item.get("id") or "").strip()
-    label = {"yt": "video", "tw": "tweet", "rss": "post", "arxiv": "paper"}.get(k, "link")
+    label = {"yt": "video", "tw": "tweet", "rss": "post", "arxiv": "paper", "album": "album"}.get(k, "link")
     meta = [label, item.get("author") or ""]
     if k == "yt" and item.get("dur"):
         meta.append(f"{int(item['dur']) // 60} min")
@@ -4820,6 +4852,8 @@ def mcp_item(it):
         link = "https://www.youtube.com/watch?v=" + link
     out = {"kind": it["kind"], "id": it.get("id"), "link": link, "title": it.get("title", ""),
            "author": it.get("author") or it.get("channel") or "", "when": datetime.fromtimestamp(it.get("ts") or 0, timezone.utc).strftime("%Y-%m-%d %H:%M")}
+    if it["kind"] == "album":
+        out["when"] = it.get("year") or ""  # the year it came out is all there is
     if it.get("dur"):
         out["minutes"] = round(it["dur"] / 60)
     if it.get("desc"):
@@ -5753,6 +5787,9 @@ class Handler(BaseHTTPRequestHandler):
             if p.path == "/api/yt/search":
                 s = q.get("q", [""])[0].strip()
                 return self._send(yt_video_search(s) if s else [])
+            if p.path == "/api/ytm/search":
+                s = q.get("q", [""])[0].strip()
+                return self._send(ytm_album_search(s) if s else [])
             if p.path == "/api/arxiv/search":
                 g = lambda k: q.get(k, [""])[0]
                 return self._send(arxiv_search(g("q"), g("author"), g("from"), g("to"), g("sort") or "submittedDate"))
@@ -5843,7 +5880,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not playable_url(u):
                     return self._send({"error": "only YouTube videos and X posts can be played"}, code=400)
                 if p.path == "/api/play_url":
-                    mark([u], "seen", True)
+                    if not is_album(u):  # an album is played again and again: there is no "seen" for it
+                        mark([u], "seen", True)
                     return self._send(play_url(u), "text/plain")
                 return self._send(download_url(u), "text/plain")
             if p.path == "/api/restart":

@@ -124,6 +124,8 @@ Papers, posts on X and blog posts have a **take to claude** action: it opens a n
 
 *Save* on anything puts it in the library, where it stays after it has left the feed. Each saved item takes **tags** and a **note**; the library filters by kind and tag and searches titles, authors, abstracts and notes. Seen and saved state live in `feedel.db`.
 
+*+ album* in the library's bar asks YouTube Music for an album or an artist and shows a flat list of albums, EPs and singles with cover, artist and year. **save** keeps one in the library under the *albums* chip, with tags and a note like everything else; **play** opens the whole album in mpv. feedel does the asking, without a login, and the browser never loads music.youtube.com.
+
 ## Messages: notes from Claude, direct messages from friends
 
 The **messages** tab is a small box with three kinds of mail:
