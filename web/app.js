@@ -1838,13 +1838,15 @@ document.addEventListener('click', async e => {
   if (b.dataset.a === 'playalbum') { try { toast(await api('/api/play_url', { url: id })); } catch (err) { toast(err.message); } return; }
   if (b.dataset.a === 'playurl' || b.dataset.a === 'dlurl') {
     const it = findItem(id);
+    if (b.dataset.a === 'dlurl') toast('asking for the file…', 30000);
     try { toast(await api(b.dataset.a === 'playurl' ? '/api/play_url' : '/api/dl_url', { url: (b.dataset.a === 'playurl' && it.mp4) || it.link })); if (b.dataset.a === 'playurl') { seen.add(id); render(); } }
-    catch (err) { toast(err.message); }
+    catch (err) { toast(err.message, 9000); }
     return;
   }
   if (b.dataset.a === 'play' || b.dataset.a === 'dl') {
-    const r = await fetch('/api/' + b.dataset.a + '?id=' + encodeURIComponent(id), { method: 'POST' });
-    toast(await r.text());
+    if (b.dataset.a === 'dl') toast('asking YouTube for the file…', 30000);
+    try { toast(await api('/api/' + b.dataset.a + '?id=' + encodeURIComponent(id), {}), 4000); }
+    catch (err) { toast(err.message, 9000); return; }
     if (b.dataset.a === 'play') { seen.add(id); render(); }
   }
 });

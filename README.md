@@ -10,6 +10,7 @@ Download [feedel-windows.exe](https://github.com/nyazbek/feedel/releases/downloa
 
 ```
 winget install -e --id shinchiro.mpv   # installs to C:\Program Files\MPV Player
+winget install -e --id Gyan.FFmpeg.Essentials   # downloads: joins the picture and the sound
 pip install yt-dlp                     # streaming in mpv, downloads, browser-session sync
 python feedel.py
 ```

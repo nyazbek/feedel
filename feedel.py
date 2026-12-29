@@ -25,7 +25,7 @@ if len(sys.argv) > 1 and any(a in ("-J", "-j", "--dump-single-json", "--dump-jso
     import yt_dlp
     sys.exit(yt_dlp.main())
 
-import base64, csv, gzip, hashlib, html, io, json, os, re, shutil, sqlite3, subprocess, threading, time, uuid
+import base64, csv, glob, gzip, hashlib, html, io, json, os, re, shutil, sqlite3, subprocess, threading, time, uuid
 import http.client
 import urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
@@ -3123,11 +3123,30 @@ def play_url(url):
     subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **NO_WINDOW)
     return f"playing in {os.path.basename(exe)}"
 
+def ffmpeg_exe():
+    """ffmpeg joins the picture and the sound, which YouTube hands over as two files. winget may leave it in its own
+    folder, on a PATH that a program already running does not see."""
+    root = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "WinGet", "Packages")
+    return find_exe("ffmpeg") or next(iter(glob.glob(os.path.join(root, "*FFmpeg*", "**", "ffmpeg.exe"), recursive=True)), None)
+
+def bot_check(error):
+    return "not a bot" in error or "Error 429" in error
+
+def download_failure(error, ffmpeg):
+    """What yt-dlp's error means for the person who pressed the button."""
+    if bot_check(error):
+        return ("YouTube is refusing downloads from your connection right now (it asks for proof that you are not a bot). Try later, "
+                + ("or import your browser's YouTube session again" if yt_cookies_ready() else "or import your browser's YouTube session") + " under settings → feed")
+    if not ffmpeg and ("ffmpeg" in error or "Requested format is not available" in error):
+        return "this video comes as picture and sound apart, and joining them needs ffmpeg: winget install -e --id Gyan.FFmpeg.Essentials"
+    return "the download failed: " + error.split("ERROR:")[-1].strip()[:200]
+
 def download(video_id, open_after=False):
     return download_url(f"https://www.youtube.com/watch?v={video_id}", open_after)
 
 def download_url(url, open_after=False):
-    """Download a YouTube video or an X post's video with yt-dlp (in-process, no console), optionally opening it after."""
+    """Download a YouTube video or an X post's video with yt-dlp (in-process, no console), optionally opening it after.
+    Answers once the file is on its way, and raises when it could not be had."""
     try:
         import yt_dlp
     except ImportError:
@@ -3136,17 +3155,35 @@ def download_url(url, open_after=False):
     os.makedirs(d, exist_ok=True)
     out = os.path.join(d, "%(title).80s [%(id)s].%(ext)s")
 
+    ffmpeg = ffmpeg_exe()
+    opts = {"format": "bestvideo[height<=1080]+bestaudio/best" if ffmpeg else "best[height<=1080]/best", "outtmpl": out, "noplaylist": True,
+            "quiet": True, "no_warnings": True, "noprogress": True, "logger": _QuietLogger(), **ytdlp_cookie_opts(url)}
+    if ffmpeg:
+        opts["ffmpeg_location"] = ffmpeg
+    under_way, failed = threading.Event(), []
+
+    def get():
+        for left in (2, 1, 0):  # YouTube's "not a bot" comes and goes: the same request often passes seconds later
+            try:
+                with yt_dlp.YoutubeDL({**opts, "progress_hooks": [lambda d: under_way.set()]}) as y:
+                    return y.extract_info(url, download=True)
+            except Exception as ex:
+                if not (left and bot_check(str(ex))):
+                    raise
+                time.sleep(4)
+
     def run():
         try:
-            with yt_dlp.YoutubeDL({"format": "bestvideo[height<=1080]+bestaudio/best", "outtmpl": out, "noplaylist": True,
-                                   "quiet": True, "no_warnings": True, "noprogress": True, "logger": _QuietLogger(), **ytdlp_cookie_opts(url)}) as y:
-                info = y.extract_info(url, download=True)
+            info = get()
         except Exception as ex:
             log("download failed:", ex)
+            failed.append(download_failure(str(ex), ffmpeg))
+            under_way.set()
             m = re.search(r"\[youtube\] ([\w-]{11}): (Private video|.*members-only.*|Video unavailable)", str(ex))
             if m:
                 yt_gone(m.group(1), "private" if "Private" in m.group(2) else "for members only" if "members" in m.group(2) else "unavailable")
             return
+        under_way.set()
         if info and info.get("_type") == "playlist":
             entries = [e for e in (info.get("entries") or []) if e]
             info = entries[0] if entries else None
@@ -3162,6 +3199,9 @@ def download_url(url, open_after=False):
             else:
                 subprocess.Popen(["xdg-open", path])
     threading.Thread(target=run, daemon=True).start()
+    under_way.wait(60)
+    if failed:
+        raise RuntimeError(failed[0])
     return "downloading to " + d + (" (will open when done)" if open_after else "")
 
 # ---------------------------------------------------------------- images (proxied so the browser never talks to Google)
