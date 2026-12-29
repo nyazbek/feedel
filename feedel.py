@@ -2203,8 +2203,13 @@ def refresh(force=False, kinds=None):
         log("refreshing…" + (f" ({', '.join(KIND_NAMES[k] for k in kinds)}, on request)" if kinds else " (everything, on request)" if force else ""))
         if not kinds or "yt" in kinds:
             sync_accounts(force)
+        # X only on request when so set: the half-hourly round leaves it alone, the refresh button (or the X tab's) fetches it
+        x_now = "tw" in kinds if kinds else force or not CONFIG["twitter"].get("on_demand")
         if (not kinds or "tw" in kinds) and time.time() - TW_PROBE["at"] > 6 * 3600 and CONFIG["twitter"].get("users"):
-            tw_instances_refresh()
+            if x_now:
+                tw_instances_refresh()
+            else:  # trying the mirrors takes up to a minute: a round without X does not wait for it
+                threading.Thread(target=tw_instances_refresh, daemon=True).start()
         threading.Thread(target=zulip_fetch_stream, daemon=True).start()
         threading.Thread(target=zulip_fetch_dms, daemon=True).start()
         threading.Thread(target=ig_fetch_dms, daemon=True).start()
@@ -2215,8 +2220,7 @@ def refresh(force=False, kinds=None):
                 if k == "yt" and s.get("id"):
                     s["newest"] = max(s.get("newest") or 0, newest.get((k, s["id"])) or 0) or None
             subs = [(k, s) for k, s in all_subs() if (not s.get("muted") or k == "yt") and (not kinds or k in kinds)]
-            # X only on request when so set: the half-hourly round leaves it alone, the refresh button (or the X tab's) fetches it
-            if CONFIG["twitter"].get("on_demand") and not force and not kinds:
+            if not x_now:
                 subs = [(k, s) for k, s in subs if k != "tw"]
             jobs = [(k, s) for k, s in subs if force or due(k, s, t0)]
             # X, feeds and arXiv first (a handful of sources, each a chip of its own); within a kind the sources that
@@ -2788,14 +2792,34 @@ def resolve_pending_x(limit=100):
             save_config()
     return len(done)
 
+COOKIES_LOCK = threading.Lock()
+
+def browser_cookies(browser, domain):
+    """One site's cookies from a local browser, through yt-dlp's reader. Left alone it decrypts every cookie the
+    browser holds, in plain Python: a minute of processor for a few dozen that are of use. The rest stay unread here."""
+    import yt_dlp.cookies as yc
+    with COOKIES_LOCK:
+        one = getattr(yc, "_process_chrome_cookie", None)
+        def only(decryptor, host_key, *rest):
+            host = (host_key.decode("utf-8", "ignore") if isinstance(host_key, bytes) else str(host_key)).lstrip(".")
+            if host != domain and not host.endswith("." + domain):
+                return False, None
+            return one(decryptor, host_key, *rest)
+        if one:  # another version of yt-dlp may name it otherwise: then all of them are read, as before
+            yc._process_chrome_cookie = only
+        try:
+            return yc.extract_cookies_from_browser(browser)
+        finally:
+            if one:
+                yc._process_chrome_cookie = one
+
 def import_from_browser(browser):
     """Read youtube.com cookies from a local browser (via yt-dlp's cookie extractor) and page through
     youtube.com/feed/channels. Nothing is opened in the browser itself, so a browser-level block stays intact."""
     try:
-        from yt_dlp.cookies import extract_cookies_from_browser
+        jar = browser_cookies(browser, "youtube.com")
     except ImportError:
         raise RuntimeError("this needs yt-dlp as a Python module: pip install yt-dlp")
-    jar = extract_cookies_from_browser(browser)
     opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
 
     def get(url, data=None, headers=None):
@@ -3409,16 +3433,14 @@ def import_cookies(site, browser=None):
     once; a Chromium-based browser must be closed for its cookie database to be readable on Windows."""
     domain, site_name, session_cookie = COOKIE_SITES[site]
     path = ig_cookie_file() if site == "ig" else yt_cookie_file()
-    try:
-        from yt_dlp.cookies import extract_cookies_from_browser
-    except ImportError:
-        raise RuntimeError("this needs yt-dlp as a Python module")
     from http.cookiejar import MozillaCookieJar
     name = (browser or "").strip().lower() or browser_cookie_name()
     if not name:
         raise RuntimeError("no browser to read from: set the fallback browser under settings → links, or pass one")
     try:
-        jar = extract_cookies_from_browser(name)
+        jar = browser_cookies(name, domain)
+    except ImportError:
+        raise RuntimeError("this needs yt-dlp as a Python module")
     except Exception as ex:
         msg = str(ex)
         if "Could not copy" in msg or "locked" in msg.lower() or "database is locked" in msg.lower():
