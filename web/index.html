@@ -9,26 +9,27 @@
 <script>try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,500;0,8..60,600;1,8..60,400&display=swap" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:ital,wght@0,400..700;1,400..700&family=Hanken+Grotesk:wght@400..700&display=swap" media="print" onload="this.media='all'">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" media="print" onload="this.media='all'">
 <link rel="stylesheet" href="/style.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" integrity="sha384-7zkQWkzuo3B5mTepMUcHkMB5jZaolc2xDwL6VFqjFALcbeS9Ggm/Yr2r3Dy4lfFg" crossorigin="anonymous"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js" integrity="sha384-43gviWU0YVjaDtb/GhzOouOXtZMP/7XUzwPTstBeZFe/+rCMvRwr4yROQP43s0Xk" crossorigin="anonymous"></script>
 </head>
 <body>
 <div class="shell">
-<aside class="side">
-  <h1>feedel</h1>
+<aside class="side" aria-label="Sections">
   <nav class="views">
-    <button data-v="feed" class="on"><span class="ic">☰</span>your feed</button>
-    <button data-v="talk"><span class="ic">◌</span>talk</button>
-    <button data-v="library"><span class="ic">◇</span>library</button>
-    <button data-v="following"><span class="ic">◎</span>following</button>
-    <button data-v="friends"><span class="ic">◉</span>friends</button>
-    <button data-v="messages"><span class="ic">✉</span>messages<span class="cnt" id="msgcnt"></span></button>
+    <button data-v="feed" class="on" aria-label="Your feed" title="Your feed"><span data-ic="feed"></span></button>
+    <button data-v="talk" aria-label="Talk" title="Talk"><span data-ic="talk"></span></button>
+    <button data-v="library" aria-label="Library" title="Library"><span data-ic="library"></span></button>
+    <button data-v="following" aria-label="Following" title="Following"><span data-ic="following"></span></button>
+    <button data-v="friends" aria-label="Friends" title="Friends"><span data-ic="friends"></span></button>
+    <button data-v="messages" aria-label="Messages" title="Messages"><span data-ic="messages"></span><span class="cnt" id="msgcnt"></span></button>
   </nav>
   <div class="tools">
-    <button id="theme" class="icon" title="theme: auto / light / dark">◐</button>
-    <button id="helpbtn" class="icon" title="keyboard shortcuts (?)">?</button>
-    <button id="gear" class="icon" title="settings">⚙</button>
+    <button id="theme" title="theme: auto / light / dark"></button>
+    <button id="helpbtn" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">?</button>
+    <button id="gear" aria-label="Settings" title="Settings"><span data-ic="gear"></span></button>
   </div>
 </aside>
 <main>
@@ -36,10 +37,14 @@
 <div id="update" class="notice" hidden><span id="update-text"></span> <button id="update-go" class="solid">restart with it</button><span class="meta" id="update-status"></span></div>
 <div id="stale" class="notice" hidden>feedel's code changed since this copy started, so parts of the page will not work until it restarts. <button id="restart" class="solid">restart feedel</button><span class="meta" id="restart-status"></span></div>
 
-<div id="help" class="panel help" hidden>
-  <h2>keys <span class="meta">— on the feed, the papers, the library and a source's page</span></h2>
+<div id="help" class="panel over help" hidden>
+  <button class="x" data-close aria-label="Close" title="Close (Escape)">×</button>
+  <h2>keys <span class="meta">— on the feed, the library and a source's page</span></h2>
   <dl class="keys">
-    <dt>j / k</dt><dd>next / previous item</dd>
+    <dt>j / k</dt><dd>next / previous: along the list, and inside a day of posts or papers</dd>
+    <dt>← / →</dt><dd>previous / next in the list, skipping what is inside</dd>
+    <dt>Space</dt><dd>read on; at the end, the next one</dd>
+    <dt>f</dt><dd>hide the list, show it again</dd>
     <dt>o, Enter</dt><dd>open it: a paper's abstract, play a video, open a post</dd>
     <dt>s</dt><dd>save, unsave</dd>
     <dt>m</dt><dd>mark seen, unmark</dd>
@@ -47,12 +52,13 @@
     <dt>c / r</dt><dd>who cites a paper / what it cites (INSPIRE)</dd>
     <dt>x</dt><dd>fold the item (text, abstract, threads) / unfold it</dd>
     <dt>/</dt><dd>search</dd>
-    <dt>Escape</dt><dd>clear the highlight, the search box, this help</dd>
+    <dt>Escape</dt><dd>clear the highlight, the search box, this help; bring the list back</dd>
     <dt>?</dt><dd>this help</dd>
   </dl>
 </div>
 
-<div id="settings" class="panel" hidden>
+<div id="settings" class="panel over" hidden>
+  <button class="x" data-close aria-label="Close" title="Close (Escape)">×</button>
   <div class="stabs">
     <button data-st="feed" class="on">feed</button>
     <button data-st="links">links &amp; window</button>
@@ -163,42 +169,50 @@
 </div>
 
 <section id="view-feed">
-  <nav id="tagrail" hidden></nav>
-  <div class="feedmain">
-  <div class="bar">
-    <div class="chips" id="chips"></div>
-    <span class="grow"></span>
-    <input id="feedsearch" placeholder="search" autocomplete="off">
-    <span class="meta" id="when"></span>
-    <button id="compact" class="link" title="compact: titles and a couple of lines; 'more' still opens any item, x folds the current one">compact</button>
-    <button id="linkbtn" class="link">+ link</button>
-    <button id="rf" class="link">refresh</button>
+  <div class="pane">
+    <header>
+      <label class="find"><span data-ic="search"></span><input id="feedsearch" placeholder="Search your feed" aria-label="Search your feed" autocomplete="off"><kbd>/</kbd></label>
+      <div class="kinds" id="chips"></div>
+      <div class="sift"><select id="tagsel" aria-label="Tag"></select><label><input type="checkbox" id="fresh">Only unseen</label></div>
+    </header>
+    <form id="linkform" hidden>
+      <input id="linkq" placeholder="Paste any link: it opens here" aria-label="A link to open in feedel" autocomplete="off">
+      <button class="solid">Open</button>
+    </form>
+    <div id="errs"></div>
+    <div id="index"></div>
+    <footer><span class="meta" id="when"></span><span class="grow"></span><button id="linkbtn" title="Open a link here"><span data-ic="plus"></span>Link</button><button id="rf" title="Refresh what the list is showing"><span data-ic="refresh"></span>Refresh</button></footer>
   </div>
-  <form id="linkform" class="row toolbar" hidden>
-    <input id="linkq" placeholder="paste a YouTube, X, arXiv or any article link — it opens here, not in the browser" autocomplete="off">
-    <button class="solid">open in feedel</button>
-  </form>
-  <div id="papers" class="toolbar" hidden>
-    <div class="row chiprow">
-      <div class="chips" id="windows">
-        <button data-w="1" class="on" title="the most recent announcement day you have (on a weekend, Friday's)">today's listing</button><button data-w="3">3 days</button><button data-w="7">week</button><button data-w="0">all</button>
-      </div>
-      <span class="sep"></span>
-      <div class="chips" id="ptypes" title="what arXiv announced: new submissions, cross-lists from other categories, replacements of older papers">
-        <button data-pt="new" class="on">new</button><button data-pt="cross" class="on">cross-lists</button><button data-pt="replace">replacements</button>
-      </div>
+  <div id="read">
+    <div class="rtools">
+      <button id="back" aria-label="Back to the list"><span data-ic="left"></span></button>
+      <button id="fold" aria-label="Show or hide the list" title="Show or hide the list (f)"><span data-ic="list"></span></button>
+      <div class="ract" id="ract"></div><span class="grow"></span>
+      <button data-step="-1" aria-label="Previous" title="Previous (←)"><span data-ic="left"></span></button>
+      <button data-step="1" aria-label="Next" title="Next (→)"><span data-ic="right"></span></button>
     </div>
-    <form id="axsearch" class="row">
-      <input id="ax_q" placeholder="keywords (quote a phrase)" autocomplete="off">
-      <input id="ax_author" placeholder="author" autocomplete="off" list="authors">
+    <div id="scroll" tabindex="-1">
+      <div class="sheet" id="sheet">
+        <header id="head"></header>
+        <div id="papers" hidden>
+          <div class="picks">
+            <span id="windows"><button data-w="1" title="the papers of this announcement day">This listing</button><button data-w="3">3 days</button><button data-w="7">Week</button><button data-w="0">All</button></span><i></i>
+            <span id="ptypes" title="what arXiv announced: new submissions, cross-lists from other categories, replacements of older papers"><button data-pt="new">New</button><button data-pt="cross">Cross-lists</button><button data-pt="replace">Replacements</button></span><i></i>
+            <button id="ax_open" aria-expanded="false">Search arXiv</button>
+          </div>
+          <form id="axsearch" class="row" hidden>
+      <input id="ax_q" placeholder="Keywords (quote a phrase)" autocomplete="off">
+      <input id="ax_author" placeholder="Author" autocomplete="off" list="authors">
       <datalist id="authors"></datalist>
       <input id="ax_from" type="date" title="from"><input id="ax_to" type="date" title="to">
       <select id="ax_sort"><option value="submittedDate">newest</option><option value="lastUpdatedDate">last updated</option><option value="relevance">relevance</option></select>
-      <button class="solid">search arXiv</button><button type="button" id="ax_clear" class="link" hidden>back to my papers</button>
+      <button class="solid">Search arXiv</button><button type="button" id="ax_clear" class="link" hidden>Back to my papers</button>
     </form>
-  </div>
-  <div id="errs"></div>
-  <div id="list"></div>
+        </div>
+        <div id="list"></div>
+      </div>
+      <div id="after"></div>
+    </div>
   </div>
 </section>
 
