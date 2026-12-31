@@ -34,7 +34,7 @@ Keyboard, on the feed, the papers, the library and a source's page: `j` / `k` mo
 
 ## Search
 
-The box in the feed bar filters what you follow as you type: titles, authors, descriptions, tweets and paper abstracts, within the chip you are on. If nothing you follow matches, one more click (or Enter) asks YouTube for that phrase and shows a flat list of videos with play, save and the channel's page, nothing recommended around it. Searching is a thing you do on purpose; the feed never suggests.
+The box in the feed bar filters what you follow as you type: titles, authors, descriptions, tweets and paper abstracts, within the chip you are on. If nothing you follow matches, one more click (or Enter) asks YouTube for that phrase and shows a flat list of videos with play, save and the channel's page, nothing recommended around it. *playlists* asks for playlists instead: play one whole, see what is in it, or save it to the library. Searching is a thing you do on purpose; the feed never suggests.
 
 ## Following
 
@@ -72,7 +72,7 @@ X's API no longer offers free read access and scraping a logged-in session risks
 
 A link someone sends you on WhatsApp, in mail or anywhere else can be opened in feedel instead of a browser where the site is blocked. Three ways in, from easiest to most automatic:
 
-- **+ link** above the feed: paste any YouTube, X, Instagram reel, arXiv or article link. feedel fetches it itself and shows it as an item in the **inbox**, with play, save and share like everything else, plus a *follow* button for the channel, account, author or newsletter it came from. Channel and profile links become a follow suggestion directly.
+- **+ link** above the feed: paste any YouTube, X, Instagram reel, arXiv or article link. feedel fetches it itself and shows it as an item in the **inbox**, with play, save and share like everything else, plus a *follow* button for the channel, account, author or newsletter it came from. A link to a playlist or an album, on YouTube or YouTube Music, opens as such. Channel and profile links become a follow suggestion directly.
 - **Clipboard watcher** (settings): with it on, every link you *copy* that feedel can show lands in the inbox by itself. Copy a link in WhatsApp, switch to feedel, it is there. A second checkbox widens it from YouTube, X and arXiv links to every link. Only the clipboard text is read, only links are looked at, and nothing leaves the machine except the fetch of that link's own page.
 - **Make feedel the link handler** (Windows): run `feedel --register-handler` (or `python feedel.py --register-handler`), then pick *feedel* under *Settings → Apps → Default apps → Web browser*. From then on a click on any link in any app goes through feedel: YouTube, X, arXiv, Instagram reels, Substack and posts on the site of any newsletter you follow open in the inbox, everything else is handed to your normal browser: whatever your default was when you registered (feedel remembers it, since afterwards the default is feedel itself), shown and changeable under the gear as *send the links it cannot show to*. `--unregister-handler` undoes it. `feedel --open URL` is the same thing from a terminal.
 
@@ -125,7 +125,7 @@ Papers, posts on X and blog posts have a **take to claude** action: it opens a n
 
 *Save* on anything puts it in the library, where it stays after it has left the feed. Each saved item takes **tags** and a **note**; the library filters by kind and tag and searches titles, authors, abstracts and notes. Seen and saved state live in `feedel.db`.
 
-*+ album* in the library's bar asks YouTube Music for an album or an artist and shows a flat list of albums, EPs and singles with cover, artist and year. **save** keeps one in the library under the *albums* chip, with tags and a note like everything else; **play** opens the whole album in mpv. feedel does the asking, without a login, and the browser never loads music.youtube.com.
+*+ music* in the library's bar asks YouTube Music for **albums** (EPs and singles too) or **playlists** and shows a flat list of what it finds. **save** keeps one in the library under the *albums* or *playlists* chip, with tags and a note like everything else; **play all** opens the whole of it in mpv, and **what's in it** lists the songs, each playable on its own. feedel does the asking, without a login, and the browser never loads music.youtube.com.
 
 ## Messages: notes from Claude, direct messages from friends
 

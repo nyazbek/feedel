@@ -103,9 +103,16 @@ article.tw.withthumb{grid-template-columns:128px 1fr}
 article.ig{grid-template-columns:1fr}
 article.ig.withthumb{grid-template-columns:96px 1fr}
 article.ig img{width:96px;aspect-ratio:3/4}
-article.album{grid-template-columns:1fr}
-article.album.withthumb{grid-template-columns:96px 1fr}
-article.album img{width:96px;aspect-ratio:1}
+article.album,article.playlist{grid-template-columns:1fr}
+article.playlist.withthumb{grid-template-columns:128px 1fr}
+article.square.withthumb{grid-template-columns:96px 1fr}
+article.square img{width:96px;aspect-ratio:1}
+.contents:not(:empty){margin-top:8px;padding:6px 12px;background:var(--card);border:1px solid var(--line);border-radius:var(--r);max-height:380px;overflow-y:auto}
+.track{display:flex;align-items:baseline;gap:8px;padding:3px 0;font-size:14px}
+.track .n{color:var(--faint);font-size:12px;min-width:20px;text-align:right}
+.track button{text-align:left}
+.track button:hover{color:var(--acc)}
+.track .meta{margin-left:auto;text-align:right;font-size:12.5px}
 article.seen{opacity:.45}
 article.cur{background:var(--card);border-color:var(--line2);box-shadow:inset 3px 0 0 var(--acc)}
 article img{width:128px;aspect-ratio:16/9;object-fit:cover;background:var(--soft);border-radius:var(--r2);border:1px solid var(--line)}
@@ -338,9 +345,9 @@ body.compact article:not(.unfolded) .desc:not(.open),article.folded .desc:not(.o
 body.compact article:not(.unfolded) .photos,article.folded .photos,body.compact article:not(.unfolded) .ctx .ctxt,article.folded .ctx .ctxt{display:none}
 body.compact article:not(.unfolded) img,article.folded img{width:72px}
 body.compact article.yt:not(.unfolded),article.yt.folded{grid-template-columns:72px 1fr}
-body.compact article.tw.withthumb:not(.unfolded),article.tw.withthumb.folded,body.compact article.album.withthumb:not(.unfolded),article.album.withthumb.folded{grid-template-columns:72px 1fr}
+body.compact article.tw.withthumb:not(.unfolded),article.tw.withthumb.folded,body.compact article.album.withthumb:not(.unfolded),article.album.withthumb.folded,body.compact article.playlist.withthumb:not(.unfolded),article.playlist.withthumb.folded{grid-template-columns:72px 1fr}
 body.compact article:not(.unfolded) .acts,article.folded .acts{margin-top:4px}
-article.folded .abs,article.folded .twthread,article.folded .thread,article.folded .ctx,article.folded .authors{display:none}
+article.folded .contents,article.folded .abs,article.folded .twthread,article.folded .thread,article.folded .ctx,article.folded .authors{display:none}
 .acts button.foldbtn{color:var(--faint);padding:3px 6px;border-color:transparent!important;background:transparent!important;font-weight:400!important}
 .acts button.foldbtn:hover{color:var(--fg)}
 

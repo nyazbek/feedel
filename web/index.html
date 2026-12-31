@@ -293,11 +293,12 @@
     <div class="chips" id="libchips"></div>
     <span class="grow"></span>
     <input id="libsearch" placeholder="search saved items" autocomplete="off">
-    <button id="albumbtn" class="link">+ album</button>
+    <button id="musicbtn" class="link">+ music</button>
   </div>
-  <form id="albumform" class="row toolbar" hidden>
-    <input id="albumq" placeholder="an album or an artist, on YouTube Music" autocomplete="off">
-    <button class="solid">search albums</button>
+  <form id="musicform" class="row toolbar" hidden>
+    <select id="musicwhat"><option value="albums">albums</option><option value="playlists">playlists</option></select>
+    <input id="musicq" placeholder="on YouTube Music: an album, an artist, a mood" autocomplete="off">
+    <button class="solid">search</button>
   </form>
   <p class="meta">what you set aside. give things a tag or a note so you can find them again; nothing here expires.</p>
   <div id="liblist"></div>
