@@ -4041,7 +4041,10 @@ def zulip_apply_setup(code):
         raise RuntimeError("the setup code is damaged; ask for it again")
     with LOCK:
         z = CONFIG.setdefault("zulip", {})
+        before = zulip_cfg()[0]
         z["site"] = str(d.get("site", "")).strip()
+        if zulip_cfg()[0] != before:  # the key belongs to the group you leave: it is never sent to another one
+            z["api_key"] = ""
         z["stream"] = str(d.get("stream") or "feedel").strip()
         z["streams"] = {k: str((d.get("streams") or {}).get(k, "")).strip() for k in KINDS}
         z["extra_streams"] = parse_streams(d.get("extra_streams") or [])

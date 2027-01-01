@@ -6,7 +6,7 @@
 <link rel="icon" href="/icon.ico" sizes="32x32">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<script>try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<script>try{for(const k of['theme','tone']){const t=localStorage.getItem(k);if(t)document.documentElement.dataset[k]=t}}catch(e){}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:ital,wght@0,400..700;1,400..700&family=Hanken+Grotesk:wght@400..700&display=swap" media="print" onload="this.media='all'">
@@ -29,7 +29,7 @@
   <div class="tools">
     <button id="theme" title="theme: auto / light / dark"></button>
     <button id="helpbtn" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">?</button>
-    <button id="gear" aria-label="Settings" title="Settings"><span data-ic="gear"></span></button>
+    <button id="gear" data-v="settings" aria-label="Settings" title="Settings"><span data-ic="gear"></span></button>
   </div>
 </aside>
 <main>
@@ -56,117 +56,6 @@
     <dt>Escape</dt><dd>clear the highlight, the search box, this help; bring the list back</dd>
     <dt>?</dt><dd>this help</dd>
   </dl>
-</div>
-
-<div id="settings" class="panel over" hidden>
-  <button class="x" data-close aria-label="Close" title="Close (Escape)">×</button>
-  <div class="stabs">
-    <button data-st="feed" class="on">feed</button>
-    <button data-st="links">links &amp; window</button>
-    <button data-st="zulip">Zulip</button>
-    <button data-st="instagram">Instagram</button>
-    <button data-st="claude">Claude</button>
-    <button data-st="updates">updates</button>
-  </div>
-
-  <section class="st" data-st="feed">
-    <h2 class="sub">What the feed shows</h2>
-    <div class="grid2">
-      <label><input type="checkbox" id="s_hide_thumbnails"> hide thumbnails</label>
-      <label><input type="checkbox" id="s_calm_titles"> calm titles (no SHOUTING, one “!” at most)</label>
-      <label><input type="checkbox" id="s_hide_seen"> hide what I've already seen</label>
-      <label><input type="checkbox" id="s_hide_shorts"> hide Shorts from the feed (a Short you open yourself still shows)</label>
-      <div class="row"><span class="meta" id="yt_ck_state">…</span><button id="yt_cookies" class="solid">import my browser's YouTube session</button></div>
-      <label><input type="checkbox" id="s_tw_on_demand"> fetch X only when I press refresh (public Nitter instances ban an address that asks too often)</label>
-      <label>skip videos shorter than <input type="number" id="s_min_minutes" min="0" class="num"> min</label>
-      <label>at most <input type="number" id="s_max_per_channel" min="0" class="num"> items per source (0 = no cap)</label>
-    </div>
-    <label class="block">hide anything whose title contains (one per line; wrap in / / for a regex)
-      <textarea id="s_block_words" rows="3" placeholder="giveaway&#10;reacts to&#10;/\b(top|best) \d+\b/"></textarea></label>
-    <p class="meta">per-source settings (tags, minimum length, mute, a note on why you follow it) live in the <b>following</b> tab.</p>
-  </section>
-
-  <section class="st" data-st="links" hidden>
-    <h2 class="sub">Links from elsewhere, and the window</h2>
-    <div class="grid2">
-      <label><input type="checkbox" id="s_watch_clipboard"> watch the clipboard: links I copy (WhatsApp, mail, anywhere) land in the inbox</label>
-      <label><input type="checkbox" id="s_clipboard_any"> …including links to ordinary pages, not only YouTube, X, arXiv, Instagram and newsletters</label>
-      <label><input type="checkbox" id="s_window"> open in its own window, not a browser tab (closing it hides it to the tray) <span class="meta" id="s_window_note"></span></label>
-    </div>
-    <label class="block">when feedel is the link handler, send the links it cannot show to
-      <input id="s_fallback_browser" placeholder="auto"> <span class="meta" id="s_fallback_auto"></span></label>
-    <p class="meta">to make feedel the link handler on Windows, run <code>feedel --register-handler</code> once and pick feedel under Settings → Apps → Default apps → Web browser; YouTube, X, arXiv, Instagram reels, Substack and the newsletters you follow then open here, everything else in the browser above.</p>
-  </section>
-
-  <section class="st" data-st="zulip" hidden>
-    <h2 class="sub">Zulip <span class="meta">— where the conversation lives. “share” posts an item and your note there, as you; the <b>talk</b> tab reads it back.</span></h2>
-    <div class="grid2">
-      <label>site <input id="z_site" placeholder="yourgroup.zulipchat.com"></label>
-      <label>share to stream <input id="z_stream" placeholder="feedel"></label>
-      <label>your e-mail <input id="z_email" placeholder="you@example.com"></label>
-      <label>API key <input id="z_key" type="password" placeholder="Zulip → settings → account → API key" autocomplete="off"></label>
-    </div>
-    <div class="grid2 streams">
-      <label>videos go to # <input id="z_s_yt" placeholder="(default stream)"></label>
-      <label>papers go to # <input id="z_s_arxiv" placeholder="(default stream)"></label>
-      <label>posts go to # <input id="z_s_rss" placeholder="(default stream)"></label>
-      <label>tweets go to # <input id="z_s_tw" placeholder="(default stream)"></label>
-      <label>recommendations go to # <input id="z_recs" placeholder="recommendations"></label>
-    </div>
-    <label class="block">other streams to show in <b>talk</b> (comma-separated; the share streams above are always there)
-      <input id="z_extra" placeholder="general, reading-group"></label>
-    <div class="row"><button id="z_test" class="link">test connection</button><span class="meta" id="z_status"></span></div>
-    <p class="meta">invitations, setup codes and joining a friend's group are in the <b>friends</b> tab.</p>
-  </section>
-
-  <section class="st" data-st="instagram" hidden>
-    <h2 class="sub">Instagram <span class="meta">— your direct messages, through Meta's official API, into the <b>messages</b> tab</span></h2>
-    <h2 class="sub">Reels <span class="meta">— Instagram lets anyone open a few reels, then asks for a login; with your browser's session imported, reels keep working</span></h2>
-    <div class="row"><span class="meta" id="ig_ck_state">…</span><button id="ig_cookies" class="solid">import my browser's Instagram session</button></div>
-    <p class="meta">sign in to instagram.com in your browser once, close the browser completely (it keeps its cookies locked while open), press the button, open it back. feedel keeps only the instagram.com cookies, in its own cache folder.</p>
-    <h2 class="sub">Direct messages <span class="meta">— through Meta's official API, into the <b>messages</b> tab</span></h2>
-    <div class="row"><span class="meta" id="ig_status">not connected</span></div>
-    <p class="meta" id="ig_hint" hidden></p>
-    <div class="row"><input id="ig_token" type="password" placeholder="paste the access token from Meta's app dashboard" autocomplete="off"><button id="ig_connect" class="solid">connect</button><button id="ig_disconnect" class="link" hidden>disconnect</button></div>
-    <details class="steps-box"><summary class="meta">how to get the token (one-time, about twenty minutes)</summary>
-      <ol class="steps">
-        <li><b>Make the account professional</b>: in the Instagram app, Settings → Account type and tools → Switch to professional account → <i>Creator</i>. Free and reversible; it only adds a category under your name.</li>
-        <li><b>Allow tools to read your messages</b>: Settings → Messages and story replies → Message controls → Connected tools → <i>Allow access to messages</i>.</li>
-        <li><b>Create a Meta app</b> at <a href="https://developers.facebook.com/apps/" target="_blank" rel="noopener">developers.facebook.com/apps ↗</a>: Create app → use case “Manage messaging and content on Instagram” (or “Other” → type <i>Business</i>). Then <b>publish it</b>: App settings → Basic → <i>Privacy policy URL</i> (a public page saying what the app does with the data; <a href="https://github.com/nyazbek/feedel/blob/main/PRIVACY.md" target="_blank" rel="noopener">feedel's own ↗</a> will do), save, then <i>Publish</i> in the left menu. No review is involved, but unpublished, Meta lists only the conversations with the app's testers.</li>
-        <li><b>Add the Instagram product</b> → “API setup with Instagram login”. Under <i>Generate access tokens</i>, add your Instagram account (you log in there) and accept the tester invite in Instagram: Settings → Website permissions → Tester invites (or <a href="https://www.instagram.com/accounts/manage_access/" target="_blank" rel="noopener">instagram.com/accounts/manage_access ↗</a>).</li>
-        <li><b>Generate the token</b> with the permissions <code>instagram_business_basic</code> and <code>instagram_business_manage_messages</code>, copy it, paste it above and press connect. It lasts 60 days; feedel refreshes it by itself while it is used.</li>
-      </ol>
-      <p class="meta">What Meta hands over: your conversations, the last 20 messages of each, and shared media as a link. Replies are allowed within 24 hours of the other person's last message; later ones are refused by Meta, not by feedel.</p>
-    </details>
-  </section>
-
-  <section class="st" data-st="claude" hidden>
-    <h2 class="sub">Claude Code <span class="meta">— reads your feed, library and friends' discussions, and leaves you notes in <b>messages</b></span></h2>
-    <div class="row"><span class="meta" id="cl_state">…</span><button id="cl_mcp" class="solid">connect</button><button id="cl_mcp_off" class="link" hidden>disconnect</button></div>
-    <p class="meta">this feedel is an MCP server at <code id="mcp_url">http://127.0.0.1:8765/mcp</code> (by hand: <code id="mcp_cmd">claude mcp add --transport http feedel http://127.0.0.1:8765/mcp</code>).</p>
-    <h2 class="sub">Daily briefing <span class="meta">— a note with the few things worth your time, papers from your area, open discussions, and the tasks you did not tick</span></h2>
-    <div class="row"><label><input type="checkbox" id="br_on"> on</label><label>at <input id="br_time" class="num" style="width:68px" placeholder="08:00"></label>
-      <select id="br_days"><option value="daily">every day</option><option value="weekdays">weekdays</option></select><span class="meta" id="br_last"></span></div>
-    <div class="grid2">
-      <label>your name <input id="br_name" placeholder="how Claude should refer to you"></label>
-      <label>language <input id="br_language" placeholder="Spanish (rioplatense, vos), English…"></label>
-    </div>
-    <label class="block">what you work on — papers and posts are recommended only from here (topics in, topics out, authors to always include)
-      <textarea id="br_profile" rows="3" placeholder="e.g. T-duality, double field theory, α' corrections… Out: amplitudes, cosmology. Always: Hohm, Zwiebach…"></textarea></label>
-    <label class="block">anything else Claude should keep in mind <textarea id="br_extra" rows="2" placeholder="optional"></textarea></label>
-    <div class="row"><button id="br_save" class="solid">save briefing</button><button id="br_run" class="link">run now</button><button id="br_prompt" class="link">see the prompt</button><button id="br_task" class="link">also install it as a Claude Code scheduled task</button></div>
-    <p class="meta">feedel runs it itself at that time through Claude Code (headless; Claude Code must be logged in: <code>claude login</code> once). the scheduled-task option writes the same prompt where Claude Code's own <i>Scheduled</i> list reads it; the time for that one is set there.</p>
-  </section>
-
-  <section class="st" data-st="updates" hidden>
-    <h2 class="sub">Updates <span class="meta">— every push to the repository's main becomes a build; this copy fetches it and swaps it in at the next start</span></h2>
-    <div class="row"><span class="meta" id="upd_status">…</span><button id="upd_check" class="link">check now</button></div>
-    <div class="row"><label><input type="checkbox" id="s_auto_update"> fetch new builds by itself (they go in at the next start)</label></div>
-    <div class="row"><input id="gh_token" type="password" placeholder="GitHub token, only if the repository is private (fine-grained, Contents: read)" autocomplete="off"><span class="meta" id="gh_token_state"></span></div>
-  </section>
-
-  <div class="row stfoot"><button id="s_save" class="solid">save</button><span class="meta" id="s_saved"></span>
-    <span class="grow"></span><button id="quit" class="link">quit feedel</button></div>
 </div>
 
 <section id="desk">
@@ -220,6 +109,22 @@
     <div id="msgerrs" class="errs"></div>
     <div id="msgindex" class="index"></div>
     <footer><span class="meta" id="msgwhen"></span><span class="grow"></span><button id="msgrf" title="Look for new messages now"><span data-ic="refresh"></span>Check now</button></footer>
+  </div>
+  <div class="pane" data-for="friends" hidden>
+    <header>
+      <label class="find"><span data-ic="search"></span><input id="frq" placeholder="Search friends and what they sent" aria-label="Search friends and what they sent" autocomplete="off"><kbd>/</kbd></label>
+      <div class="kinds some" id="frchips"></div>
+      <div class="sift"><span id="frname"></span><button id="frinvite" class="add"><span data-ic="plus"></span>Invite</button></div>
+    </header>
+    <div id="frerrs" class="errs"></div>
+    <div id="frindex" class="index"></div>
+  </div>
+  <div class="pane" data-for="settings" hidden>
+    <header>
+      <label class="find"><span data-ic="search"></span><input id="setq" placeholder="Search settings" aria-label="Search settings" autocomplete="off"><kbd>/</kbd></label>
+      <div class="sift"><span>Changes are kept as you make them</span></div>
+    </header>
+    <div id="setindex" class="index"></div>
   </div>
   <div id="read">
     <div class="rtools">
@@ -316,43 +221,6 @@
       <form id="dockform"><textarea id="say" rows="1" aria-label="Your answer"></textarea><button id="docksend">Send</button></form>
       <small id="docknote"></small>
     </div>
-  </div>
-</section>
-
-<section id="view-friends" hidden>
-  <div class="panel" id="fr-status">
-    <h2>your group</h2>
-    <p class="meta">feedel talks to your friends through a Zulip organization: that is where discussions, shares and recommendations live. Zulip is free for small groups, renders LaTeX, and has its own apps for when you are away from here.</p>
-    <div id="fr-state" class="meta">…</div>
-    <div id="fr-people"></div>
-    <div class="row"><button id="fr-test" class="link">check connection</button><button id="fr-subscribe" class="link">join the group's streams</button><span class="meta" id="fr-note"></span></div>
-  </div>
-
-  <div class="panel" id="fr-join">
-    <h2>join a friend's group</h2>
-    <p class="meta">Your friend sends you a <b>setup code</b> from their feedel. Paste it here and the three steps below do the rest.</p>
-    <div class="row"><input id="fr-code" placeholder="qf1.…" autocomplete="off"><button id="fr-apply" class="solid">use this code</button></div>
-    <ol class="steps" id="fr-steps" hidden>
-      <li><b>Create your account</b> on the group's Zulip <span class="meta" id="fr-realm"></span> — <a id="fr-invite" href="#" target="_blank" rel="noopener">open the invitation ↗</a> <span class="meta" id="fr-noinvite" hidden>(no invitation link in the code: <a id="fr-ask" href="#">ask the organizer for access</a>)</span></li>
-      <li><b>Get your API key</b>: once signed in, <a id="fr-keypage" href="#" target="_blank" rel="noopener">open your Zulip account settings ↗</a> and copy the API key.</li>
-      <li><b>Paste it here</b> with the e-mail you used:
-        <div class="row"><input id="fr-email" placeholder="you@example.com"><input id="fr-key" type="password" placeholder="API key" autocomplete="off"><button id="fr-connect" class="solid">connect</button><span class="meta" id="fr-connect-status"></span></div></li>
-    </ol>
-  </div>
-
-  <div class="panel" id="fr-invitepanel">
-    <h2>invite friends</h2>
-    <p class="meta">Two things get a friend in: an invitation to the Zulip (a link they open, or an e-mail Zulip sends them) and the setup code that points their feedel at this group.</p>
-    <div class="row sync"><b>invitation link</b><input id="fr-link" placeholder="paste a reusable invitation link from Zulip, or create one"><button id="fr-mklink" class="link">create one</button></div>
-    <div class="row sync"><b>organizer contact</b><input id="fr-organizer" placeholder="your e-mail, so friends know whom to ask"></div>
-    <div class="row sync"><b>e-mail invitations</b><input id="fr-emails" placeholder="ana@example.com, juan@example.com"><button id="fr-sendmail" class="link">send through Zulip</button></div>
-    <div class="row sync"><b>setup code</b><input id="fr-mycode" readonly><button id="fr-copycode" class="solid">copy code</button></div>
-    <div class="meta" id="fr-invite-status"></div>
-  </div>
-
-  <div class="panel">
-    <h2>no group yet?</h2>
-    <p class="meta">Create a Zulip organization at <a href="https://zulip.com/new/" target="_blank" rel="noopener">zulip.com/new</a> (free, a couple of minutes), create the streams you want (the defaults here are <code>feedel</code> and <code>recommendations</code>), then come back and connect under settings. From then on this tab hands out the code and the invitations.</p>
   </div>
 </section>
 

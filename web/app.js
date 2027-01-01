@@ -12,7 +12,7 @@ const ANNOUNCE_RANK = { new: 0, cross: 1, replace: 2 };
 let kwre = null;  // the keyword watches, as one regex, rebuilt at each render
 let curId = null, curIndex = -1;  // the item the keyboard is on
 const SNAP_KEYS = ['kind', 'id', 'cid', 'title', 'author', 'authors', 'ts', 'updated', 'dur', 'tags', 'desc', 'link', 'pdf', 'cats', 'primary', 'by', 'comment', 'announce_date', 'announce_type', 'replaced', 'thread', 'thread_ids', 'thread_started', 'photos', 'video', 'mp4', 'thumb', 'year', 'release', 'music', 'count'];
-const onDesk = () => view !== 'friends';  // an index to the left, what you open to the right
+
 let libKind = 'all', libTag = null;
 let data = null, subs = null;
 let loadSig = '', refreshPoll = null, refreshPolls = 0;  // while the server is refreshing, the feed is re-read every 3 s
@@ -103,7 +103,7 @@ function cycleTheme() {
   let t; try { t = localStorage.getItem('theme'); } catch (e) { t = null; }
   const next = !t ? 'light' : t === 'light' ? 'dark' : null;
   try { next ? localStorage.setItem('theme', next) : localStorage.removeItem('theme'); } catch (e) { /* ignore */ }
-  applyTheme(next);
+  applyTheme(next); if (view === 'settings') render();
 }
 
 /* ------------------------------------------------------------ feed */
@@ -178,15 +178,13 @@ function render() {
   captureDrafts();
   kwre = kwRegex();
   document.body.dataset.view = view;
-  document.body.classList.toggle('desk', onDesk());
-  document.querySelectorAll('.views button').forEach(b => b.classList.toggle('on', b.dataset.v === view));
-  $('#view-friends').hidden = view !== 'friends';
-  $('#desk').hidden = !onDesk();
+  document.querySelectorAll('.side [data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === view));
   document.querySelectorAll('.pane').forEach(p => { p.hidden = p.dataset.for !== view; });
   if (!data) return;
   if (view === 'feed') renderFeed();
   else if (view === 'talk') renderTalk();
   else if (view === 'friends') renderFriends();
+  else if (view === 'settings') renderSettings();
   else if (view === 'messages') renderMessages();
   else if (view === 'library') renderLibrary();
   else renderSubs();
@@ -253,7 +251,7 @@ function renderTalk() {
   markCurrent(); drawReader();
 }
 function openTopic(key) {
-  captureDrafts();
+  captureDrafts(); cameFrom = null;
   if (talkOpen !== key) threads.delete(talkOpen);
   talkOpen = key; document.body.classList.add('reading'); if (talkAll) drawTalkIndex(); markCurrent(true);
   if (key[0] !== '+') { const t = threads.get(key); if (t && t.msgs && t.quiet) { t.quiet = false; markRead(t, t.msgs); } else readTopic(key); }
@@ -658,7 +656,7 @@ function paintIndex(at, h) {  // drawn anew only when something in it changed, a
   if (sig !== indexSig[at]) { const y = X.scrollTop; X.innerHTML = h; X.scrollTop = y; indexSig[at] = sig; }
 }
 function markCurrent(scroll) {
-  const [pane, attr, here] = view === 'talk' ? ['#talkindex', 'topickey', talkOpen] : view === 'messages' ? ['#msgindex', 'msg', msgOpen] : view === 'library' ? ['#libindex', 'kept', libOpen] : view === 'following' ? ['#subindex', 'src', subOpen] : ['#index', 'e', !ytResults && !axResults ? curEntry : null];
+  const [pane, attr, here] = view === 'talk' ? ['#talkindex', 'topickey', talkOpen] : view === 'messages' ? ['#msgindex', 'msg', msgOpen] : view === 'friends' ? ['#frindex', 'fr', frOpen] : view === 'settings' ? ['#setindex', 'page', setOpen + (setHit ? '#' + setHit : '')] : view === 'library' ? ['#libindex', 'kept', libOpen] : view === 'following' ? ['#subindex', 'src', subOpen] : ['#index', 'e', !ytResults && !axResults ? curEntry : null];
   document.querySelectorAll(pane + ' .it').forEach(x => { const on = x.dataset[attr] === here; x.classList.toggle('cur', on); if (on) { x.setAttribute('aria-current', 'true'); if (scroll) x.scrollIntoView({ block: 'nearest' }); } else x.removeAttribute('aria-current'); });
 }
 
@@ -667,8 +665,10 @@ const actBtn = (a, label, icon, on) => `<button data-a="${a}"${on === undefined 
 function readActs() {
   if (view === 'library') return savedItems[libOpen] ? itemActs(savedItems[libOpen]) : '';
   if (view === 'following') return subActs();
-  if (view === 'talk') { const t = threads.get(talkOpen); return t ? `<a class="plain" href="${zulipTopicUrl(t.topic, t.stream)}" target="_blank" rel="noopener" title="Open it in Zulip">${ic('ext')}<span>In Zulip</span></a>` : ''; }
+  if (view === 'talk') { const t = threads.get(talkOpen); return backAct() + (!t ? '' : `<a class="plain" href="${zulipTopicUrl(t.topic, t.stream)}" target="_blank" rel="noopener" title="Open it in Zulip">${ic('ext')}<span>In Zulip</span></a>`); }
   if (view === 'messages') return msgActs();
+  if (view === 'friends') return friendActs();
+  if (view === 'settings') return backAct();
   if (ytResults || axResults) return `<button data-a="${ytResults ? 'yt-clear' : 'ax-clear'}">${ic('left')}<span>Back to your feed</span></button>`;
   const e = openE; if (!e) return ''; const back = backAct();
   if (e.sheet) return back + (e.day ? (unseen(shownItems()) ? actBtn('allseen', 'Mark all seen', 'seen') : '') + `<button id="compact" aria-pressed="${document.body.classList.contains('compact')}" title="Titles and a couple of lines; x opens the current one">${ic('lines')}<span>Compact</span></button>` : '');
@@ -712,7 +712,7 @@ function paperRows(items) {
 }
 function recArticle(c) {
   const it = { ...c.item, cid: c.item.cid || 'rec' };
-  const lines = c.by.map(b => `<div class="rec"><b>${esc(b.who)}</b>${c.for_all ? ' recommends this to everyone' : ' recommends this to you'}${b.note ? ': ' + esc(b.note) : ''} · ${agoS(b.ts)} ago · ${b.thanked ? '<span>thanked</span>' : `<button data-a="thanks" data-msg="${b.msg_id}">thanks</button>`}</div>`).join('');
+  const lines = c.by.map(b => `<div class="rec"><b>${esc(b.who)}</b>${c.for_all ? ' recommends this to everyone' : ' recommends this to you'}${b.note ? ': ' + esc(b.note) : ''} · ${agoS(b.ts)} ago · ${b.thanked ? '<span>thanked</span>' : `<button data-a="thanks" data-rec="${b.msg_id}">thanks</button>`}</div>`).join('');
   const disc = `<div class="disc"><button data-a="disc" data-topic="${esc(c.topic)}" data-stream="${esc(c.stream)}">${threads.has('id:' + it.id) ? 'close' : 'open'} discussion</button></div>`;
   return article(it).replace(/<div class="(rec|disc)">[\s\S]*?<\/div>(?=<\/div><\/article>)/g, '').replace('</div></article>', lines + disc + '</div></article>');
 }
@@ -721,6 +721,8 @@ function readView() {  // {kind, head, rows, one, papers, after, key…}: what t
   if (view === 'following') return subView();
   if (view === 'talk') return talkView();
   if (view === 'messages') return msgView();
+  if (view === 'friends') return friendView();
+  if (view === 'settings') return setView();
   const e = openE, head = (t, s) => `<h1>${t}</h1><p class="sub">${s}</p>`;
   if (axResults) return { key: 'ax', kind: 'arxiv', papers: true, head: head(plural(axResults.length, 'result'), 'From all of arXiv, not only what you follow'), rows: axResults.length ? axResults.map(article) : ['<div class="empty">arXiv found nothing for that.</div>'], after: '' };
   if (ytResults) return { key: 'yt', kind: 'yt', pile: true, head: head(esc(cap(ytResults.what)), `From YouTube, for “${esc(feedQuery)}”. <button class="link" data-a="yt-search" data-what="${ytResults.what === 'videos' ? 'playlists' : 'videos'}">Look for ${ytResults.what === 'videos' ? 'playlists' : 'videos'}</button>`), rows: ytResults.length ? ytResults.map(article) : ['<div class="empty">YouTube found nothing for that.</div>'], after: '' };
@@ -764,6 +766,8 @@ function drawReader() {
   if (same && sig === readSig) return;
   if (same && [...L.querySelectorAll('.share textarea')].some(t => t.value.trim())) return;  // a note half written: the list can wait
   if (same && L.contains(document.activeElement) && document.activeElement.closest('.fields, .edit')) return;  // so can the one you are editing
+  if (same && L.contains(document.activeElement) && document.activeElement.matches('textarea, input:not([type=checkbox])') && document.activeElement.closest('.set, .stp')) return;
+  const on = same && L.contains(document.activeElement) && document.activeElement, back = on && (on.id ? '#' + on.id : ['set', 'pick', 'do'].filter(k => on.dataset[k]).map(k => `[data-${k}="${CSS.escape(on.dataset[k])}"]`)[0]);
   let hold = null;
   if (same && S.scrollTop > 0) { const top = S.getBoundingClientRect().top, a = [...L.querySelectorAll('article[data-id]')].find(x => x.getBoundingClientRect().bottom > top); if (a) hold = { id: a.dataset.id, y: a.getBoundingClientRect().top }; }
   const low = same && V.end && S.scrollTop + S.clientHeight >= S.scrollHeight - 40, was = S.scrollTop;  // at the end of a conversation: stay there as it grows
@@ -773,12 +777,12 @@ function drawReader() {
   const mineNow = drawing; let n = V.rows.length > 2 * SLICE && !hold ? SLICE : V.rows.length;
   L.innerHTML = V.rows.slice(0, n).join('');
   const done = () => { typeset(L); restoreThreads(); restoreInspire(); restoreCur(); fillInspire(); };
-  done();
+  done(); if (back) L.querySelector(back)?.focus({ preventScroll: true });
   if (V.end) { const line = !same && L.querySelector('.newline'); S.scrollTop = low ? S.scrollHeight : same ? was : line ? line.getBoundingClientRect().top - S.getBoundingClientRect().top + S.scrollTop - 90 : S.scrollHeight; }
   else if (!same) S.scrollTop = 0;
   else if (hold) { const a = L.querySelector(`article[data-id="${CSS.escape(hold.id)}"]`); if (a) S.scrollTop += a.getBoundingClientRect().top - hold.y; }
   const next = () => {
-    if (mineNow !== drawing || !onDesk()) return;  // drawn anew since, or gone elsewhere
+    if (mineNow !== drawing) return;  // drawn anew since
     L.insertAdjacentHTML('beforeend', V.rows.slice(n, n += SLICE).join(''));
     if (n < V.rows.length) setTimeout(next, 0); else done();
   };
@@ -814,7 +818,7 @@ function stepEntry(d) {
 }
 function step(d) {  // along whichever list is to the left
   if (view === 'feed') { stepEntry(d); return; }
-  const [l, now, open] = { library: [libRows.map(i => i.id), libOpen, openKept], following: [subRows, subOpen, k => openSource(...splitKey(k), true)], talk: [talkRows, talkOpen, openTopic], messages: [msgRows, msgOpen, openMsg] }[view];
+  const [l, now, open] = { library: [libRows.map(i => i.id), libOpen, openKept], following: [subRows, subOpen, k => openSource(...splitKey(k), true)], talk: [talkRows, talkOpen, openTopic], messages: [msgRows, msgOpen, openMsg], friends: [frRows, frOpen, openFriend], settings: [setRows, setOpen + (setHit ? '#' + setHit : ''), openSet] }[view];
   if (!l.length || (now || '').startsWith('+')) return;
   const n = l.indexOf(now), to = l[n < 0 ? 0 : Math.max(0, Math.min(l.length - 1, n + d))];
   if (to !== now) open(to);
@@ -854,9 +858,10 @@ function srcBtn(i) {
   return id && k !== 'arxiv' ? `<button class="src" data-src="${esc(k)}|${esc(id)}">${esc(name)}</button>` : esc(name);
 }
 function recLine(i) {
+  if (view === 'friends') return '';  // said above it there
   const by = data.recs && data.recs.by_id && data.recs.by_id[i.id];
   if (!by || !by.length) return '';
-  return by.map(b => `<div class="rec"><b>${esc(b.who)}</b> recommends this${b.note ? ': ' + esc(b.note) : ''} · ${agoS(b.ts)} ago · ${b.thanked ? '<span>thanked</span>' : `<button data-a="thanks" data-msg="${b.msg_id}">thanks</button>`}</div>`).join('');
+  return by.map(b => `<div class="rec"><b>${esc(b.who)}</b> recommends this${b.note ? ': ' + esc(b.note) : ''} · ${agoS(b.ts)} ago · ${b.thanked ? '<span>thanked</span>' : `<button data-a="thanks" data-rec="${b.msg_id}">thanks</button>`}</div>`).join('');
 }
 function discLine(i) {
   const d = data.discussions && data.discussions[i.id];
@@ -899,7 +904,7 @@ function article(i) {
     const threadBtn = `<button data-a="twthread" class="${i.convo || i.reply_to || rp ? '' : 'sec'}">${i.thread ? 'replies' : 'thread'}</button>`;
     const inthread = i.thread ? `<div class="inthread"><button class="link" data-a="inthread">▸ the thread goes on: ${i.thread.length} more post${i.thread.length === 1 ? '' : 's'}</button><div class="inposts">${i.thread.map((p, k) => twPost({ ...p, user: me, name: (i.author || '').replace(/^@/, ''), text: (p.title || '').replace(/^R to @\w+: /, ''), links: p.links }, 'after', `${k + 2}/`)).join('')}</div></div>` : '';
     const long = (i.title || '').length > 420;
-    return `<article class="${cls}${thumb ? ' withthumb' : ''}" data-id="${esc(i.id)}">${onDesk() && !thumb ? face(i.author) : thumb}<div>
+    return `<article class="${cls}${thumb ? ' withthumb' : ''}" data-id="${esc(i.id)}">${thumb || face(i.author)}<div>
       <div class="by">${srcBtn(i)} · ${i.thread ? `a thread of ${i.thread.length + 1} posts · started ${agoS(i.thread_started)} ago · last ${agoS(i.ts)} ago` : agoS(i.ts) + ' ago'}${tags}</div>${context}
       <div class="tweet${long ? ' long' : ''}">${text}</div>${long ? '<button class="more" data-a="more">more</button>' : ''}${photos(i.photos)}${inthread}
       <div class="acts">${foldBtn}${playBtns}${threadBtn}${i.cid === 'inbox' ? `<a href="${esc(i.link)}" target="_blank" rel="noopener" class="faint">open ↗</a>` : ''}${saveBtn}${seenBtn}</div>${discLine(i)}</div></article>`;
@@ -991,7 +996,7 @@ async function setMark(id, field, on) {
   on ? set.add(id) : set.delete(id);
   if (field === 'seen' && item && item.thread_ids) { item.thread_ids.forEach(t => on ? seen.add(t) : seen.delete(t)); api('/api/mark', { ids: item.thread_ids, field, on }).catch(() => {}); }
   if (field === 'saved') { if (on && item) savedItems[id] = { ...item, saved_at: Date.now() / 1000 }; else delete savedItems[id]; }
-  if (onDesk() && !(view === 'feed' && field === 'seen' && data.settings.hide_seen)) { markShown(id); if (view === 'library') drawLibIndex(); } else render();
+  if (!(view === 'feed' && field === 'seen' && data.settings.hide_seen)) { markShown(id); if (view === 'library') drawLibIndex(); } else render();
   const snap = item && snapshot(item);
   try { await api('/api/mark', { id, field, on, item: snap }); }
   catch (e) { toast('could not save: ' + e.message); }
@@ -1156,8 +1161,7 @@ function restoreInspire() {
 
 /* ------------------------------------------------------------ keyboard: j/k move a highlight, the rest acts on it */
 
-function listRoot() { return onDesk() ? $('#list') : null; }
-function shownArticles() { const r = listRoot(); return r ? [...r.querySelectorAll('article[data-id]')] : []; }
+function shownArticles() { return [...document.querySelectorAll('#list article[data-id]')]; }
 const itemFold = new Map();  // item id → 'folded' | 'unfolded': this item's own fold, over the global compact mode
 try { Object.entries(JSON.parse(localStorage.getItem('itemfold') || '{}')).forEach(([k, v]) => itemFold.set(k, v)); } catch (e) { /* ignore */ }
 function saveItemFold() { try { localStorage.setItem('itemfold', JSON.stringify(Object.fromEntries(itemFold))); } catch (e) { /* ignore */ } }
@@ -1169,11 +1173,6 @@ function toggleFold(art) {
   saveItemFold();
   art.classList.toggle('folded', next === 'folded'); art.classList.toggle('unfolded', next === 'unfolded');
   const b = art.querySelector('button.foldbtn'); if (b) b.textContent = isFolded(art) ? '▸' : '▾';
-}
-function showSettingsTab(name) {
-  document.querySelectorAll('#settings .stabs button').forEach(x => x.classList.toggle('on', x.dataset.st === name));
-  document.querySelectorAll('#settings section.st').forEach(x => x.hidden = x.dataset.st !== name);
-  try { localStorage.setItem('settingstab', name); } catch (e) { /* ignore */ }
 }
 function setCompact(on) {
   const was = document.body.classList.contains('compact');
@@ -1193,15 +1192,16 @@ function foldCur(art) {
     const abs = art.querySelector('.abs'); if (abs && abs.hidden) art.querySelector('[data-a=abs]')?.click();
   }
 }
-function oneOpen() { return view === 'library' ? !!savedItems[libOpen] : view === 'feed' && !ytResults && !axResults && openE && !openE.sheet; }
+function oneOpen() { return view === 'friends' ? !!frOpen && frOpen[0] === 'r' : view === 'library' ? !!savedItems[libOpen] : view === 'feed' && !ytResults && !axResults && openE && !openE.sheet; }
 function curArticle() { if (oneOpen()) return $('#list article'); return curId ? shownArticles().find(a => a.dataset.id === curId) || null : null; }
 function setCur(art) {
   document.querySelectorAll('article.cur').forEach(a => a.classList.remove('cur'));
   curId = art ? art.dataset.id : null; curIndex = art ? shownArticles().indexOf(art) : -1;
   if (art) { art.classList.add('cur'); art.scrollIntoView({ block: 'nearest' }); }
 }
+const piles = () => view === 'feed' || view === 'library' || view === 'following';  // where the page to the right can hold several things to go through
 function moveCur(d) {
-  if (oneOpen() || view === 'talk' || view === 'messages') { step(d); return; }
+  if (oneOpen() || !piles()) { step(d); return; }
   const arts = shownArticles(); if (!arts.length) { if (view === 'feed') stepEntry(d); return; }
   let n = arts.findIndex(a => a.dataset.id === curId);
   if (n < 0) n = curIndex >= 0 ? Math.min(curIndex, arts.length - 1) - (d > 0 ? 1 : 0) : (d > 0 ? -1 : arts.length);  // the item went away (marked seen and hidden): carry on from its place
@@ -1213,7 +1213,7 @@ function restoreCur() {  // after a re-render: the same item, or the one now at 
   const art = curArticle();
   if (art && !oneOpen()) art.classList.add('cur');
 }
-function searchField() { return view === 'feed' ? $('#feedsearch') : view === 'library' ? $('#libsearch') : view === 'talk' ? $('#talkq') : view === 'messages' ? $('#msgq') : view === 'following' ? $('#subfilter') : null; }
+function searchField() { return view === 'feed' ? $('#feedsearch') : view === 'library' ? $('#libsearch') : view === 'talk' ? $('#talkq') : view === 'messages' ? $('#msgq') : view === 'following' ? $('#subfilter') : view === 'friends' ? $('#frq') : $('#setq'); }
 function toggleHelp(on) { const h = $('#help'); h.hidden = on === undefined ? !h.hidden : !on; }
 
 /* ------------------------------------------------------------ arXiv search */
@@ -1335,53 +1335,171 @@ function unkeep(id) {  // out of the library, with your note and tags; Undo brin
 
 /* ------------------------------------------------------------ settings */
 
-function fillSettings() {
-  const s = data.settings;
-  for (const k of ['hide_thumbnails', 'calm_titles', 'hide_seen', 'hide_shorts', 'tw_on_demand', 'watch_clipboard', 'clipboard_any', 'window']) $('#s_' + k).checked = !!s[k];
-  const yck = $('#yt_ck_state'); if (yck) { yck.textContent = s.yt_cookies ? 'a session is imported; playing and downloading use it (for when YouTube asks an address to "confirm you\'re not a bot")' : `no session imported yet${s.cookie_browser ? ` (would read ${s.cookie_browser})` : ''}; needed only when YouTube refuses to play with "confirm you're not a bot"`; $('#yt_cookies').textContent = s.yt_cookies ? 'import again' : "import my browser's YouTube session"; }
-  $('#s_window_note').textContent = (s.window_libs_missing || []).length ? '— needs pip install pywebview pystray pillow' : (s.in_window ? '' : '— from the next start');
-  $('#s_min_minutes').value = s.min_minutes ?? 0;
-  $('#s_max_per_channel').value = s.max_per_channel ?? 0;
-  $('#s_block_words').value = (s.block_words || []).join('\n');
-  $('#s_fallback_browser').value = s.fallback_browser || '';
-  $('#s_fallback_auto').textContent = s.fallback_browser ? '' : (s.fallback_browser_auto ? 'currently: ' + s.fallback_browser_auto : 'no browser detected');
-  const z = s.zulip || {};
-  $('#z_site').value = z.site || ''; $('#z_stream').value = z.stream || 'feedel'; $('#z_email').value = z.email || '';
-  $('#z_extra').value = (z.extra_streams || []).join(', ');
-  $('#z_key').value = ''; $('#z_key').placeholder = z.api_key_set ? 'saved — leave empty to keep it' : 'Zulip → settings → account → API key';
-  for (const k of ['yt', 'arxiv', 'rss', 'tw']) { $('#z_s_' + k).value = (z.streams_set || {})[k] || ''; $('#z_s_' + k).placeholder = z.stream || 'feedel'; }
-  $('#z_recs').value = z.recs_stream || '';
-  $('#z_status').textContent = '';
-  fillInstagram(s.instagram);
-  fillClaude();
-  fillUpdate(s.update);
-}
-async function testZulip() {
-  await saveSettings(true);
-  $('#z_status').textContent = 'testing…';
-  try { const r = await api('/api/zulip/test', {}); $('#z_status').textContent = `connected as ${r.name}; sharing to ${r.share_streams.map(s => '#' + s).join(', ')}` + (r.streams.length > r.share_streams.length ? `; talk also shows ${r.streams.filter(s => !r.share_streams.includes(s)).map(s => '#' + s).join(', ')}` : ''); talkTopics = {}; }
-  catch (e) { $('#z_status').textContent = e.message; }
-}
-async function saveSettings(keepOpen) {
-  const patch = {};
-  for (const k of ['hide_thumbnails', 'calm_titles', 'hide_seen', 'hide_shorts', 'tw_on_demand', 'watch_clipboard', 'clipboard_any', 'window']) patch[k] = $('#s_' + k).checked;
-  patch.min_minutes = +$('#s_min_minutes').value || 0;
-  patch.max_per_channel = +$('#s_max_per_channel').value || 0;
-  patch.block_words = $('#s_block_words').value;
-  patch.fallback_browser = $('#s_fallback_browser').value;
-  patch.auto_update = $('#s_auto_update').checked;
-  if ($('#gh_token').value.trim()) patch.github_token = $('#gh_token').value.trim();
-  patch.zulip = { site: $('#z_site').value, stream: $('#z_stream').value, email: $('#z_email').value, api_key: $('#z_key').value,
-    streams: { yt: $('#z_s_yt').value, arxiv: $('#z_s_arxiv').value, rss: $('#z_s_rss').value, tw: $('#z_s_tw').value }, extra_streams: $('#z_extra').value, recs_stream: $('#z_recs').value };
-  try {
+// Every page is a list of fields, so they can all be searched, and each one says in the list how it stands. A field
+// is kept when you leave it: there is no save button. Values come from the server (data.settings, and what Claude and
+// Instagram say when asked); `put` knows where each one goes back.
+let setOpen = 'feed', setHit = '', setRows = [], igSt = null, claudeSt = null, zSaid = '', setSaving = Promise.resolve();
+const val = k => {
+  const s = data.settings, z = s.zulip || {}, b = (claudeSt || {}).briefing || {};
+  if (k === 'theme' || k === 'tone') { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+  if (k === 'z_key') return z.api_key_set;
+  if (k === 'github_token') return (s.update || {}).token_set;
+  if (k === 'z_extra') return (z.extra_streams || []).join(', ');
+  if (/^z_s_/.test(k)) return (z.streams_set || {})[k.slice(4)] || '';
+  if (k[1] === '_' && k[0] === 'z') return z[k.slice(2)] || '';
+  if (k.startsWith('br_')) return b[k.slice(3)];
+  return s[k];
+};
+function put(k, v) {  // one value, where it belongs; resolves once the server has it
+  const go = async () => {
+    if (k.startsWith('br_')) { claudeSt = await api('/api/claude/briefing', { [k.slice(3)]: v }); return; }
+    let patch = { [k]: v };
+    if (k[0] === 'z' && k[1] === '_') {
+      const n = k.slice(2), z = data.settings.zulip || {};
+      patch = { zulip: n === 'key' ? { api_key: v } : n === 'extra' ? { extra_streams: v } : n.startsWith('s_') ? { streams: { ...z.streams_set, [n.slice(2)]: v } } : { [n]: v } };
+    }
     data.settings = await api('/api/settings', patch);
-    settingsTouched = false;
-    if ($('#z_key').value) { $('#z_key').value = ''; $('#z_key').placeholder = 'saved — leave empty to keep it'; }
-    if (!keepOpen) { toast('saved'); $('#settings').hidden = true; await load(); }
-  } catch (e) { toast('could not save: ' + e.message); }
+    zSaid = ''; if (k === 'z_site' || k === 'z_email' || k === 'z_key') forgetGroup(); else if (k[0] === 'z') { talkAll = null; frCode = ''; }
+    if (k === 'z_invite' || k === 'z_organizer') frCode = (await api('/api/zulip/setup_code')).code;
+  };
+  const p = setSaving.then(go);
+  setSaving = p.catch(e => { toast('Could not keep it: ' + e.message, 6000); });
+  return p.then(() => { if (!k.startsWith('br_')) load(true); else if (view === 'settings') render(); return true; }, () => { load(); if (k.startsWith('br_')) askClaude(); return false; });  // what did not go through is shown as it really is
 }
+const dayOf = t => t ? new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'long' }) : '';
+const igOut = ig => !!(ig.on && ig.expires && ig.expires * 1000 < Date.now());  // the token ran out while feedel was closed
+const exeName = p => String(p || '').split(/[\\/]/).pop().replace(/\.exe$/i, '');
 
-/* ------------------------------------------------------------ following */
+function setPages() {
+  const s = data.settings, z = s.zulip || {}, ig = { ...s.instagram, ...igSt }, c = claudeSt || {}, br = c.briefing || {}, u = s.update || {}, words = s.block_words || [], run = c.last_run, skip = c.skipped && (!run || c.skipped.at > run.at) ? c.skipped : null;
+  const T = (k, label, hint, o) => ({ t: 'on', k, label, hint, ...o }), X = (k, label, hint, ph, o) => ({ t: 'text', k, label, hint, ph, ...o }), N = (k, label, unit, hint) => ({ t: 'num', k, label, unit, hint }), A = (k, label, hint, ph) => ({ t: 'area', k, label, hint, ph }), C = (k, label, opts, hint, o) => ({ t: 'pick', k, label, opts, hint, ...o }), K = (k, label, hint) => ({ t: 'key', k, label, hint }), H = (label, html, o) => ({ t: 'html', label, html, ...o }), sec = label => ({ t: 'sec', label });
+  const btn = (a, t) => `<button class="soft" data-do="${a}">${t}</button>`, cmd = t => `<div class="cmd"><code>${esc(t)}</code><button class="soft" data-copy="${esc(t)}">Copy</button></div>`, sharing = z.stream || 'feedel', zOn = inGroup();
+  const add = 'claude mcp add --transport http feedel ' + (c.mcp_url || location.origin + '/mcp'), libs = s.window_libs_missing || [], igBad = igOut(ig) || ig.error;
+  return [
+    { g: 'Reading', id: 'feed', icon: 'feed', title: 'What the feed shows', now: [s.hide_shorts && 'no Shorts', s.calm_titles && 'calm titles', words.length && plural(words.length, 'hidden phrase')].filter(Boolean).join(', ') || 'everything', top: previewTitles, f: [
+      T('calm_titles', 'Calm titles', 'No shouting, and one “!” at most.'), T('hide_thumbnails', 'Hide thumbnails'), T('hide_seen', 'Hide what I have already seen'), T('hide_shorts', 'Hide Shorts', 'One you open yourself still shows.'),
+      N('min_minutes', 'Skip videos shorter than', 'min', 'Each channel can have its own, in Following.'), N('max_per_channel', 'At most, per source', 'items', '0 means no limit.'),
+      H('Hide titles that contain', `<span class="tagset">${words.map(w => `<button data-unword="${esc(w)}" title="Remove it" aria-label="Remove ${esc(w)}">${esc(w)}${ic('close')}</button>`).join('')}<input id="wordin" placeholder="Add a phrase" aria-label="A phrase to hide" autocomplete="off"></span>`, { hint: 'A word, a phrase, or /a regex/.' }),
+      T('tw_on_demand', 'Fetch X only when I refresh', 'The public mirrors ban an address that asks too often.')] },
+    { g: 'Reading', id: 'look', icon: 'pen', title: 'Look', now: `${{ light: 'light', dark: 'dark' }[val('theme')] || 'as your system'}, ${val('tone') === 'soft' ? 'soft' : 'full'} colour`, f: [
+      C('theme', 'Theme', [['', 'System'], ['light', 'Light'], ['dark', 'Dark']]), C('tone', 'Colour behind what you read', [['', 'Full'], ['soft', 'Soft']], 'The yellow of posts, the lilac of papers, the mint of Claude’s notes.')] },
+    { g: 'Reading', id: 'links', icon: 'copy', title: 'Links and window', now: [s.watch_clipboard ? 'watching the clipboard' : 'not watching the clipboard', s.window && 'own window'].filter(Boolean).join(', '), f: [
+      T('watch_clipboard', 'Watch the clipboard', 'Links you copy, from WhatsApp, mail or anywhere, land in your inbox.'), T('clipboard_any', 'Any page, not only what feedel shows', 'Without this: YouTube, X, arXiv, Instagram and newsletters.', { need: 'watch_clipboard' }),
+      T('window', 'Open in its own window', libs.length ? 'It needs pip install pywebview pystray pillow.' : 'Closing it hides it in the tray.' + (s.in_window ? '' : ' From the next start.')),
+      X('fallback_browser', 'Browser for everything else', 'Where links go that feedel cannot show.', s.fallback_browser_auto ? 'Automatic: ' + exeName(s.fallback_browser_auto) : 'None found'),
+      H('Open links with feedel', `<p>On Windows, run this once. Then pick feedel as web browser under Settings, Apps, Default apps.</p>${cmd('feedel --register-handler')}`)] },
+    { g: 'Connections', id: 'youtube', icon: 'yt', kind: 'yt', title: 'YouTube', now: s.yt_cookies ? 'session imported' : 'no session, and none needed so far', f: [
+      H('Your browser’s session', `<p>${s.yt_cookies ? 'Playing and downloading use it.' : 'Only needed if YouTube refuses to play with “confirm you’re not a bot”.'}${s.cookie_browser ? ` It is read from ${esc(s.cookie_browser)}.` : ''}</p>${btn('ytcookies', s.yt_cookies ? 'Import again' : 'Import from my browser')}`),
+      H('Subscriptions', '<p>Bringing your channels and keeping them in step is in Following.</p><button class="soft" data-gofollow>Go to Following</button>')] },
+    { g: 'Connections', id: 'zulip', icon: 'talk', title: 'Zulip', now: zOn ? 'on ' + z.site.replace(/^https?:\/\//, '') : 'not connected', sub: 'Where the conversation with your friends lives. What you share is posted there, as you. Invitations and codes are in Friends.', f: [
+      X('z_site', 'Site', '', 'yourgroup.zulipchat.com'), X('z_email', 'Your e-mail', '', 'you@example.com'), K('z_key', 'API key', 'In Zulip: settings, account and privacy, API key.'), H('', `${btn('ztest', 'Test the connection')}<span class="meta" id="ztest">${esc(zSaid)}</span>`),
+      sec('Where things go'), X('z_stream', 'What you share', '', 'feedel'), X('z_recs_stream', 'Recommendations', '', 'recommendations'), X('z_s_yt', 'Videos', 'Empty: with the rest.', sharing), X('z_s_tw', 'Tweets', '', sharing), X('z_s_rss', 'Posts', '', sharing), X('z_s_arxiv', 'Papers', '', sharing), X('z_extra', 'Also show in Talk', 'Other streams, separated by commas.', 'general, reading-group')] },
+    { g: 'Connections', id: 'instagram', icon: 'ig', title: 'Instagram', now: igOut(ig) ? 'the token ran out' : ig.on ? '@' + ig.username : 'not connected', bad: ig.on && igBad, f: [
+      H('Direct messages', ig.on ? `${igOut(ig) ? `<p class="alert"><b>The token ran out on ${esc(dayOf(ig.expires * 1000))}.</b> feedel renews it while it is running; this time it could not. Generate another one in Meta’s dashboard and paste it below.</p>` : `<p>Connected as <b>@${esc(ig.username)}</b>${ig.expires ? ` until ${esc(dayOf(ig.expires * 1000))}. It renews itself while you use it` : ''}.</p>`}${ig.error && !igOut(ig) ? `<p class="alert"><b>The last check failed.</b> ${esc(cutText(ig.error, 400))}</p>` : ''}${ig.account_type === 'PERSONAL' ? '<p class="alert"><b>Your account is a personal one.</b> Meta hands messages only to professional accounts: switch it to Creator in Instagram, then generate the token again.</p>' : ig.empty && !igBad ? '<p class="alert"><b>Meta answers, but lists no conversation.</b> Publish the Meta app, and check that Instagram allows access to messages: steps 2 and 3 below.</p>' : ''}${btn('igoff', 'Disconnect')}` : '<p>Into Messages, through Meta’s official API. It needs a token, once; getting it takes about twenty minutes.</p>'),
+      H(ig.on ? 'Replace the token' : 'Access token', '<form id="igform" class="row"><input id="igtoken" type="password" placeholder="Paste it here" aria-label="Access token" autocomplete="off"><button class="soft">Connect</button></form>', { hint: 'From Meta’s app dashboard.' }),
+      H('', `<details><summary>How to get the token</summary><ol><li><b>Make your account professional.</b> In the Instagram app: Settings, Account type and tools, Switch to professional account, <i>Creator</i>. It is free and can be undone.</li><li><b>Let tools read your messages.</b> Settings, Messages and story replies, Message controls, Connected tools, <i>Allow access to messages</i>.</li><li><b>Create a Meta app</b> at <a href="https://developers.facebook.com/apps/" target="_blank" rel="noopener">developers.facebook.com/apps</a>, with “Manage messaging and content on Instagram” (or “Other”, then <i>Business</i>). Under App settings, Basic, give it a privacy policy address (<a href="https://github.com/nyazbek/feedel/blob/main/PRIVACY.md" target="_blank" rel="noopener">feedel’s own</a> will do), and press <i>Publish</i>. Nobody reviews it, but unpublished it lists only its testers’ conversations.</li><li><b>Add your account</b> under “API setup with Instagram login”, and accept the tester invitation at <a href="https://www.instagram.com/accounts/manage_access/" target="_blank" rel="noopener">instagram.com/accounts/manage_access</a>.</li><li><b>Generate the token</b> with <code>instagram_business_basic</code> and <code>instagram_business_manage_messages</code>, and paste it above. It lasts 60 days, and renews itself while feedel is in use.</li></ol><p>Meta hands over the last 20 messages of each conversation, and lets you answer within a day of their last one.</p></details>`),
+      H('Reels', `<p>${ig.cookies ? 'Your browser’s session is imported, so reels keep opening.' : 'Instagram opens a few, then asks you to sign in. With your browser’s session they keep working.'} Sign in to instagram.com there, and close the browser completely before importing${ig.browser ? ` (it is read from ${esc(ig.browser)})` : ''}. feedel keeps only Instagram’s cookies.</p>${btn('igcookies', ig.cookies ? 'Import again' : 'Import from my browser')}`)] },
+    { g: 'Claude', id: 'claude', icon: 'claude', kind: 'claude', title: 'Claude Code', now: !claudeSt ? 'asking…' : c.mcp_installed ? 'connected' : c.cli ? 'not connected' : 'not installed here', f: [
+      H('Connection', `<p>${c.mcp_installed ? 'Claude Code can read your feed, your library and your friends’ discussions, and leave you notes in Messages.' : 'Connect it and Claude can read your feed, your library and your friends’ discussions, and leave you notes in Messages.'}</p>${claudeSt && !c.cli ? '<p class="alert"><b>Claude Code is not installed on this computer.</b> Connecting still writes it down for when it is.</p>' : ''}${c.mcp_other_url ? `<p class="alert"><b>It is registered with another address</b>, ${esc(c.mcp_other_url)}. Connect again to point it here.</p>` : ''}${btn('clon', c.mcp_installed ? 'Connect again' : 'Connect')}${c.mcp_installed ? '<button class="link" data-do="cloff">Disconnect</button>' : ''}`),
+      H('By hand', cmd(add))] },
+    { g: 'Claude', id: 'briefing', icon: 'messages', kind: 'claude', title: 'Daily briefing', now: !claudeSt ? 'asking…' : br.on ? `${br.days === 'weekdays' ? 'weekdays' : 'every day'} at ${br.time}` : 'off', bad: br.on && ((run && !run.ok) || skip), sub: 'A note with the few things worth your time, papers from your area, open discussions, and the tasks you left.', f: [
+      T('br_on', 'Write me a briefing', 'feedel asks Claude Code for it, which must be logged in once with “claude login”.'), { t: 'time', k: 'br_time', label: 'At', need: 'br_on' }, C('br_days', 'On', [['daily', 'Every day'], ['weekdays', 'Weekdays']], '', { need: 'br_on' }),
+      H('', `${run ? `<p${run.ok ? '' : ' class="alert"'}>${run.ok ? `The last one was written ${agoS(run.at)} ago.` : `<b>The last one failed</b>, ${agoS(run.at)} ago. ${esc(cutText(run.output || '', 300))}`}</p>` : ''}${skip ? `<p class="alert"><b>It was skipped</b>, ${agoS(skip.at)} ago. ${esc(skip.why)}</p>` : ''}${btn('brrun', 'Write one now')}<button class="link" data-do="brtask">${c.task_file ? 'Update it in Claude Code’s schedule' : 'Also add it to Claude Code’s schedule'}</button>`),
+      sec('What Claude should know'), X('br_name', 'Your name', '', 'How Claude should call you'), X('br_language', 'Language', '', 'Spanish (rioplatense, vos)'), A('br_profile', 'What you work on', 'Papers and posts are picked only from here: topics in, topics out, authors to always include.', 'T-duality, double field theory… Out: cosmology. Always: Hohm, Zwiebach'), A('br_extra', 'Anything else', '', 'Optional'),
+      H('', `<details id="brprompt"><summary>See what Claude is asked</summary><pre>Reading it…</pre></details>`)] },
+    { g: 'feedel', id: 'updates', icon: 'refresh', title: 'Updates', now: u.available ? u.ready ? 'a new version is ready' : 'there is a new version' : u.error ? 'could not check' : u.checked ? 'up to date' : 'not checked yet', fresh: u.available, f: [
+      H('This copy', `<p>Build <code>${esc((u.local || {}).short || 'unknown')}</code>${(u.local || {}).date ? ', from ' + esc(dayOf(u.local.date)) : ''}. ${u.available ? u.ready ? 'A newer one is downloaded; it goes in at the next start.' : 'There is a newer one.' : u.mode === 'none' ? 'This copy cannot update itself.' : u.checked && !u.error ? 'It is the latest.' : ''}</p>${u.error ? `<p class="alert">${esc(u.error)}</p>` : ''}${u.available && u.mode !== 'none' ? btn('updgo', u.ready ? 'Restart with it' : 'Get it and restart') : btn('updcheck', 'Check now')}`),
+      T('auto_update', 'Fetch new versions by itself', 'They go in at the next start.'), K('github_token', 'GitHub token', 'Only if the repository is private (fine-grained, Contents: read).'), H('Close it', `<p>Stops feedel completely, not only the window.</p>${btn('quit', 'Quit feedel')}`)] },
+  ];
+}
+function previewTitles() {  // two of your own videos, as these settings leave them
+  const v = data.items.filter(i => i.kind === 'yt' && !i.short), was = data.settings.calm_titles; data.settings.calm_titles = true;
+  const loud = v.find(i => calm(i.title) !== i.title); data.settings.calm_titles = was;
+  return `<div class="pvs">${[loud, v.find(i => i !== loud)].filter(Boolean).map(i => `<div class="pv" data-kind="yt">${data.settings.hide_thumbnails ? '' : `<span class="th">${thumbOf(i)}</span>`}<div><b>${esc(calm(i.title))}</b><small>${esc(i.author)}</small></div></div>`).join('')}</div>`;
+}
+function drawSetIndex() {
+  const q = $('#setq').value.trim().toLowerCase(), pages = setPages(); let h = '', g = null; setRows = [];
+  const row = (key, p, title, sub, right) => { setRows.push(key); return `<button class="it who" data-page="${esc(key)}"${p.kind ? ` data-kind="${p.kind}"` : ''}><span class="av ax" aria-hidden="true">${ic(p.icon)}</span><b>${esc(title)}</b><small>${esc(sub)}</small><span class="r">${right || ''}</span></button>`; };
+  const mark = p => p.bad ? '<span class="warn">needs a look</span>' : p.fresh ? '<span class="nn">new</span>' : '';
+  for (const p of pages) {
+    if (!q) { if (p.g !== g) h += `<h4><span>${g = p.g}</span></h4>`; h += row(p.id, p, p.title, cap(p.now), mark(p)); continue; }
+    if (p.title.toLowerCase().includes(q)) h += row(p.id, p, p.title, cap(p.now), mark(p));
+    for (const f of p.f) if (f.label && f.t !== 'sec' && [f.label, f.hint, (f.html || '').replace(/<[^>]+>/g, ' ')].some(t => (t || '').toLowerCase().includes(q))) h += row(p.id + '#' + f.label, p, f.label, p.title, f.t === 'on' ? val(f.k) ? 'on' : 'off' : '');
+  }
+  paintIndex('#setindex', h || '<div class="empty">No setting is called that.</div>');
+}
+function setField(f) {
+  if (f.t === 'sec') return `<h2 class="linked">${f.label}</h2>`;
+  const v = val(f.k || ''), off = f.need && !val(f.need), cls = `fl${f.label && f.label === setHit ? ' hit' : ''}${off ? ' off' : ''}`, d = off ? ' disabled' : '', name = f.label ? `<span><b>${f.label}</b>${f.hint ? `<small>${f.hint}</small>` : ''}</span>` : '';
+  if (f.t === 'on') return `<label class="${cls}">${name}<input type="checkbox" role="switch" class="tog" data-set="${f.k}"${v || (v === undefined && f.k === 'auto_update') ? ' checked' : ''}${d}></label>`;
+  if (f.t === 'num') return `<label class="${cls}">${name}<span class="u"><input type="number" min="0" data-set="${f.k}" value="${v ?? 0}">${f.unit}</span></label>`;
+  if (f.t === 'time') return `<label class="${cls}">${name}<input type="time" data-set="${f.k}" value="${esc(v || '08:00')}"${d}></label>`;
+  if (f.t === 'pick') return `<div class="${cls}" role="group" aria-label="${f.label}">${name}<span class="seg">${f.opts.map(([k, t]) => `<button data-pick="${f.k}:${k}" aria-pressed="${(v || f.opts[0][0]) === k}"${d}>${t}</button>`).join('')}</span></div>`;
+  if (f.t === 'area') return `<label class="${cls} tall">${name}<textarea rows="${f.hint ? 4 : 2}" data-set="${f.k}" placeholder="${esc(f.ph || '')}">${esc(v || '')}</textarea></label>`;
+  if (f.t === 'key') return `<label class="${cls}">${name}<input type="password" data-set="${f.k}" data-secret placeholder="${v ? 'Saved. Type to replace it' : 'Paste it here'}" autocomplete="off"></label>`;
+  if (f.t === 'text') return `<label class="${cls}">${name}<input data-set="${f.k}" value="${esc(v || '')}" placeholder="${esc(f.ph || '')}" autocomplete="off"></label>`;
+  return `<div class="${cls} tall">${name}<div class="ht">${f.html}</div></div>`;
+}
+function setView() {
+  const p = setPages().find(x => x.id === setOpen); if (!p) return null;
+  return { key: p.id + (setHit ? '#' + setHit : ''), kind: p.kind === 'claude' ? 'claude' : 'src', after: '', head: `<h1>${p.title}</h1>${p.sub ? `<p class="sub">${p.sub}</p>` : ''}`, rows: [(p.top ? p.top() : '') + `<div class="set">${p.f.map(setField).join('')}</div>`] };
+}
+// leaving a field keeps it, and that may redraw the page while you are still pressing the next button: wait for the click
+let pressing = false, held = false;
+document.addEventListener('pointerdown', () => { pressing = true; }, true);
+['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, () => setTimeout(() => { pressing = false; if (held) { held = false; render(); } }, 0), true));
+function renderSettings() { if (pressing) { held = true; return; } drawSetIndex(); markCurrent(); drawReader(); }
+async function askClaude() { try { claudeSt = await api('/api/claude/status'); } catch (e) { toast(e.message); } if (view === 'settings') render(); }
+async function askInstagram() { try { igSt = await api('/api/ig/status'); } catch (e) { /* what the settings say will do */ } if (view === 'settings') render(); }
+function openSet(key, keep) {
+  const n = key.indexOf('#'); setOpen = n < 0 ? key : key.slice(0, n); setHit = n < 0 ? '' : key.slice(n + 1);
+  if (!keep) { document.body.classList.add('reading'); try { localStorage.setItem('settingspage', setOpen); } catch (e) { /* ignore */ } }
+  markCurrent(true); drawReader(); $('#list .hit')?.scrollIntoView({ block: 'center' });
+}
+function toSettings(page) { leave('settings', () => openSet(page)); askClaude(); askInstagram(); }
+function setLook(k, v) { const R = document.documentElement; try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch (e) { /* only for now, then */ } if (k === 'theme') applyTheme(v); else if (v) R.dataset.tone = v; else delete R.dataset.tone; }
+function addWord(text) {
+  const w = text.trim(), l = data.settings.block_words || []; if (!w) return; $('#wordin').value = '';
+  if (!l.includes(w)) {
+    let hit = t => t.toLowerCase().includes(w.toLowerCase()); if (/^\/.+\/$/.test(w)) { try { const r = new RegExp(w.slice(1, -1), 'i'); hit = t => r.test(t); } catch (e) { toast('That regex does not parse: ' + e.message, 5000); return; } }
+    const n = data.items.filter(i => hit(i.title || '')).length; data.settings.block_words = [...l, w]; put('block_words', data.settings.block_words); toast(n ? `Hides ${plural(n, 'thing')} in your feed now` : 'Nothing in your feed has it now');
+  }
+  $('#wordin').blur(); render(); $('#wordin').focus({ preventScroll: true });
+}
+async function setChange(x) {  // a field you left
+  const k = x.dataset.set; let v = x.type === 'checkbox' ? x.checked : x.type === 'number' ? Math.max(0, Math.round(+x.value) || 0) : x.value.trim();
+  if (x.dataset.secret !== undefined && !v) return;
+  const s = data.settings; if (k in s && !(k[0] === 'z' && k[1] === '_')) s[k] = v; else if (k.startsWith('br_') && claudeSt) claudeSt.briefing[k.slice(3)] = v;
+  if (x.type === 'checkbox') render();
+  const ok = await put(k, v); if (!ok) return;
+  if (x.dataset.secret !== undefined) x.value = '';
+  if (x.type !== 'checkbox') toast('Kept', 1500);
+}
+async function setDo(b) {
+  const a = b.dataset.do, was = b.textContent, wait = t => { b.disabled = true; b.textContent = t; };
+  await setSaving;  // what you typed just before pressing it
+  try {
+    if (a === 'ztest') { wait('Testing…'); const r = await api('/api/zulip/test', {}); zSaid = `Connected as ${r.name}. Sharing to ${r.share_streams.join(', ')}.`; talkAll = null; }
+    if (a === 'ytcookies' || a === 'igcookies') { wait('Importing…'); const yt = a === 'ytcookies', r = await api(yt ? '/api/yt/cookies' : '/api/ig/cookies', {}); toast(r.session ? `Session imported from ${r.browser}` : `Read from ${r.browser}, but you do not seem to be signed in there`, 6000); await load(); }
+    if (a === 'igoff') { if (!confirm('Disconnect Instagram? To connect it again you will need a token.')) return; await api('/api/ig/disconnect', {}); igSt = null; await load(); }
+    if (a === 'clon') { wait('Connecting…'); const r = await api('/api/claude/mcp', { on: true }); toast(r.installed ? 'Claude Code is connected' : 'Could not confirm it: ' + (r.note || ''), 5000); }
+    if (a === 'cloff') { wait('Disconnecting…'); await api('/api/claude/mcp', { on: false }); toast('Disconnected'); }
+    if (a === 'brrun') { await api('/api/claude/briefing/run', {}); toast('Claude is writing it. It takes a minute or two and lands in Messages', 6000); setTimeout(askClaude, 90000); }
+    if (a === 'brtask') { const r = await api('/api/claude/briefing/task', {}); toast('Written to ' + r.path + '. Set its time under Scheduled, in Claude Code', 9000); }
+    if (a === 'updcheck') { wait('Checking…'); data.settings.update = await api('/api/update?check=1'); showUpdate(data.settings.update); toast(data.settings.update.error ? 'Could not check' : data.settings.update.available ? 'There is a newer one' : 'This is the latest'); }
+    if (a === 'updgo') { wait('Working…'); await applyUpdate(); }
+    if (a === 'quit') { if (confirm('Stop feedel? The page will stop updating until you start it again.')) { await api('/api/quit', {}); document.body.innerHTML = '<div class="sheet nothing"><b>feedel stopped.</b><p>Start it again to continue.</p></div>'; } return; }
+  } catch (e) { toast(e.message, 9000); }
+  if (b.isConnected) { b.disabled = false; b.textContent = was; }
+  if (a === 'igoff' || a === 'igcookies') await askInstagram(); else if (/^(cl|br)/.test(a)) await askClaude(); else if (view === 'settings') render();
+}
+async function showPrompt(box) { if (!box.open) return; try { box.querySelector('pre').textContent = await api('/api/claude/briefing/prompt'); } catch (e) { box.querySelector('pre').textContent = e.message; } }
+async function connectInstagram() {
+  const t = $('#igtoken'), b = $('#igform button'), token = t.value.trim(); if (!token) { t.focus(); return; }
+  b.disabled = true; b.textContent = 'Asking Meta…';
+  try { const r = await api('/api/ig/connect', { token }); t.value = ''; document.activeElement.blur(); toast(`Connected as @${r.username}${r.new ? `, with ${plural(r.new, 'new message')}` : ''}`, 5000); msgData = null; await load(); await askInstagram(); } catch (e) { toast(e.message, 9000); }
+  if (b.isConnected) { b.disabled = false; b.textContent = 'Connect'; }
+}
 
 /* ------------------------------------------------------------ following: who, why, and the latest of each */
 
@@ -1484,6 +1602,10 @@ function openSubPage(page) {  // '+add' or '+edit'
   document.body.classList.add('reading'); markCurrent(); drawReader();
   if (page === '+add') { loadSync(); $('#addq').focus(); }
 }
+function leave(to, then) {  // to another section, with the way back to where you were
+  const c = { view, top: $('#scroll').scrollTop, reading: document.body.classList.contains('reading'), cur: curId };
+  captureDrafts(); view = to; location.hash = to; curId = null; render(); if (then) then(); cameFrom = c; $('#ract').innerHTML = readActs();
+}
 function goBack() {
   const c = cameFrom; cameFrom = null; if (!c) { document.body.classList.remove('reading'); return; }
   captureDrafts(); view = c.view; curId = c.cur; location.hash = view === 'feed' ? '' : view; document.body.classList.toggle('reading', c.reading);
@@ -1492,7 +1614,7 @@ function goBack() {
 const openSub = () => (src && subKey(src.sub) === subOpen && src.sub) || (subs || []).find(s => subKey(s) === subOpen) || null;
 const followed = s => !!(subs || []).find(x => x.kind === s.kind && x.id === s.id);
 const sourceLink = s => s.kind === 'yt' ? 'https://www.youtube.com/channel/' + s.id : s.kind === 'tw' ? 'https://x.com/' + s.id : s.kind === 'rss' ? (/^https?:/.test(s.site || '') ? s.site : s.id) : s.qtype === 'category' ? 'https://arxiv.org/list/' + s.id + '/new' : '';
-const backAct = () => cameFrom ? `<button class="plain" data-a="goback">${ic('left')}<span>${{ feed: 'Back to your feed', library: 'Back to your library', talk: 'Back to the conversation', messages: 'Back to your messages' }[cameFrom.view] || 'Back'}</span></button>` : '';
+const backAct = () => cameFrom ? `<button class="plain" data-a="goback">${ic('left')}<span>${{ feed: 'Back to your feed', library: 'Back to your library', talk: 'Back to the conversation', messages: 'Back to your messages', friends: 'Back to your friends', settings: 'Back to settings' }[cameFrom.view] || 'Back'}</span></button>` : '';
 function subActs() {
   const back = backAct(), s = openSub();
   if (!s || subOpen[0] === '+') return back;
@@ -1609,60 +1731,162 @@ async function addOrSearch() {
 /* ------------------------------------------------------------ account sync */
 
 let syncTimer = null;
-/* ------------------------------------------------------------ friends: getting people into the group */
+/* ------------------------------------------------------------ friends: who is in the group, what they sent you, and getting more of them in */
 
-async function renderFriends() {
-  const z = (data && data.settings && data.settings.zulip) || {};
-  const connected = !!(z.site && z.email && z.api_key_set);
-  $('#fr-state').textContent = connected ? `connecting to ${z.site}…` : 'not connected to any group yet. paste a setup code below, or create a group (bottom).';
-  $('#fr-people').innerHTML = '';
-  $('#fr-invitepanel').hidden = !connected;
-  $('#fr-link').value = z.invite || ''; $('#fr-organizer').value = z.organizer || (connected ? z.email : '');
-  $('#fr-subscribe').hidden = !connected; $('#fr-test').hidden = !connected;
-  if (z.site && !connected) { showSteps({ site: z.site, invite: z.invite, organizer: z.organizer, realm: '' }); }
-  if (!connected) return;
+// To the left the people and the group itself; to the right one of them: what they recommended and why, what you talk
+// about together. What they said comes from the recommendations, the topics of talk and the direct messages.
+let frAll = null, frGroup = null, frErr = '', frBusy = false, frOpen = null, frKind = 'all', frRows = [], frCode = '', frLetter = null;  // frOpen: 'p|name', 'r|item|name', or '+invite' '+group' '+join' '+new'
+const frZ = () => (data && data.settings.zulip) || {};
+const inGroup = () => { const z = frZ(); return !!(z.site && z.email && z.api_key_set); };
+const siteUrl = s => (/^https?:/.test(s) ? s : 'https://' + s).replace(/\/$/, '');
+const frSent = () => ((data.recs && data.recs.cards) || []).filter(c => c.item).flatMap(c => c.by.map(b => ({ ...b, item: c.item, all: c.for_all }))).sort((a, b) => b.ts - a.ts);
+const sentKey = r => 'r|' + r.item.id + '|' + r.who;
+const sentBy = key => frSent().find(r => sentKey(r) === key);
+const talksWith = w => ((talkAll || {}).topics || []).filter(t => t.people.includes(w));
+const chatWith = w => msgAll.find(x => x.tab === 'zulip' && x.who === w);
+function frNames() { return [...new Set([...(frAll || []).map(p => p.name), ...frSent().map(r => r.who)])]; }
+
+async function loadFriends() {
+  if (!inGroup()) return;
+  frBusy = true; const site = frZ().site;
+  const ask = async (what, then) => { try { const r = await what; if (frZ().site === site) then(r); } catch (e) { frErr = e.message; } };
+  frErr = '';
+  await Promise.all([ask(api('/api/zulip/people'), r => { frAll = r; }), ask(api('/api/zulip/test', {}), r => { frGroup = r; }), talkAll ? 0 : loadTalk(), msgData ? 0 : loadMessages()]);
+  frBusy = false; frAll = frAll || [];
+  if (view === 'friends') render();
+}
+function drawFrIndex() {
+  const on = inGroup(), q = $('#frq').value.trim().toLowerCase(), hit = (...t) => !q || t.some(x => (x || '').toLowerCase().includes(q));
+  const sent = on ? frSent() : [], people = on ? frNames() : []; let h = '';
+  $('#frchips').innerHTML = on ? [['all', 'People', people.length], ['recs', 'For you', sent.length]].map(([k, t, n]) => `<button data-frf="${k}" class="${k === frKind ? 'on' : ''}" aria-pressed="${k === frKind}"><b>${n}</b>${t}</button>`).join('') : '';
+  $('#frinvite').hidden = !on; $('#frname').textContent = !on ? 'Reading on your own, for now' : (frGroup && frGroup.realm) || frZ().site.replace(/^https?:\/\//, '');
+  $('#frerrs').innerHTML = on && frErr ? `<details class="err"><summary>Zulip did not answer</summary>${esc(frErr)}</details>` : '';
+  frRows = [];
+  if (on && frKind === 'recs') {
+    let g = null;
+    for (const r of sent.filter(r => hit(r.who, r.item.title, r.note))) {
+      const d = spanLabel(r.ts); if (d !== g) h += `<h4><span>${esc(g = d)}</span></h4>`; frRows.push(sentKey(r));
+      h += `<button class="it${r.thanked ? ' read' : ''}" data-fr="${esc(sentKey(r))}" data-kind="${esc(r.item.kind)}"><span class="th${r.item.kind === 'album' || r.item.music ? ' sq' : ''}">${thumbOf(r.item)}</span><b>${esc(plainTitle(r.item))}</b><small>${esc(r.who + (r.note ? ': ' + plainText(r.note) : ''))}</small><span class="r">${r.thanked ? 'thanked' : agoS(r.ts)}</span></button>`;
+    }
+    paintIndex('#frindex', h || `<div class="empty">${q ? 'Nothing they sent matches.' : 'When a friend recommends you something, it lands here with their note.'}</div>`); return;
+  }
+  const rows = people.map(w => {
+    const r = sent.find(x => x.who === w), t = talksWith(w)[0], c = chatWith(w), last = Math.max(r ? r.ts : 0, t ? t.last_ts : 0, c ? lastTs(c) : 0), m = c && c.msgs[c.msgs.length - 1];
+    return { w, last, n: sent.filter(x => x.who === w && !x.thanked).length, sub: !last ? 'Nothing yet' : r && last === r.ts ? 'Sent you ' + plainTitle(r.item) : t && last === t.last_ts ? 'In ' + t.topic : (m.channel === 'me' ? 'You: ' : '') + (msgText(m) || 'shared something') };
+  }).filter(p => hit(p.w, ...sent.filter(r => r.who === p.w).flatMap(r => [r.item.title, r.note]))).sort((a, b) => b.last - a.last || a.w.localeCompare(b.w));
+  if (rows.length) h += '<h4><span>People</span></h4>' + rows.map(p => { frRows.push('p|' + p.w); return `<button class="it who" data-fr="${esc('p|' + p.w)}">${face(p.w)}<b>${esc(p.w)}</b><small>${esc(cutText(p.sub, 90))}</small><span class="r">${p.last ? agoS(p.last) : ''}</span></button>`; }).join('');
+  else if (on && !q) h += `<div class="empty">${!frAll ? 'Asking who is there…' : frErr ? '' : 'Nobody else is here yet. Invite someone.'}</div>`;
+  const z = frZ(), group = (on ? [['+invite', 'plus', 'Invite someone', 'One message with all they need'], ['+group', 'talk', 'Your group', plural((z.shown_streams || []).length, 'stream') + (frErr ? '' : ', connected')], ['+join', 'friends', 'Join another group', 'With the code a friend sends you']]
+    : [['+join', 'friends', 'Join with a code', z.site ? 'Your account is still missing' : 'A friend sends it to you'], ['+new', 'plus', 'Start a group', 'Free, takes a few minutes']]).filter(x => hit(x[2], x[3]));
+  if (group.length) h += `<h4><span>${on ? 'The group' : 'Read with friends'}</span></h4>` + group.map(([k, i, t, s]) => `<button class="it who" data-fr="${k}"><span class="av ax" aria-hidden="true">${ic(i)}</span><b>${t}</b><small>${esc(s)}</small></button>`).join('');
+  paintIndex('#frindex', h || '<div class="empty">Nobody matches.</div>');
+}
+function renderFriends() {
+  if (pressing && frOpen && document.activeElement.closest('#list')) { held = true; return; }
+  const on = inGroup();
+  if (on && !frAll && !frBusy) loadFriends();
+  drawFrIndex();
+  const lost = frOpen && (on ? frOpen === '+new' || (frOpen[0] === 'r' && !sentBy(frOpen)) : !['+join', '+new'].includes(frOpen));
+  if (!frOpen || lost) frOpen = on ? frRows[0] || (frAll ? '+invite' : null) : '+join';
+  needCode(); markCurrent(); drawReader();
+}
+function openFriend(key) {
+  captureDrafts(); frOpen = key; cameFrom = null; curId = null; document.body.classList.add('reading');
+  needCode(); markCurrent(true); drawReader();
+}
+let frCoding = false;
+async function needCode() {  // the code others paste to point at this group; asked for when the invitation is on screen
+  if (frOpen !== '+invite' || frCode || frCoding || !inGroup()) return;
+  frCoding = true; try { frCode = (await api('/api/zulip/setup_code')).code; } catch (e) { toast(e.message); } frCoding = false;
+  if (view === 'friends' && frCode) drawReader();
+}
+const thankBtn = r => r.thanked ? '<span class="thanked">Thanked</span>' : `<button class="soft" data-a="thanks" data-rec="${r.msg_id}">Say thanks</button>`;
+const stepN = (n, state) => `<span class="nb${state === 'done' ? ' ok' : ''}">${state === 'done' ? ic('seen') : n}</span>`;
+function friendActs() {
+  const back = backAct(), r = frOpen && frOpen[0] === 'r' && sentBy(frOpen);
+  if (r) return back + itemActs(r.item);
+  if (frOpen && frOpen[0] === 'p') { const p = (frAll || []).find(x => x.name === frOpen.slice(2)); return back + (p || chatWith(frOpen.slice(2)) ? `<button class="main" data-a="fr-write">${ic('messages')}<span>Write</span></button>` : ''); }
+  if (frOpen === '+group') return back + `<button class="plain" data-a="fr-check">${ic('refresh')}<span>Check connection</span></button><button class="plain" data-settings="zulip">${ic('gear')}<span>Zulip settings</span></button>`;
+  return back;
+}
+function friendView() {
+  const k = frOpen, z = frZ(), head = (t, s) => `<h1>${t}</h1>${s ? `<p class="sub">${s}</p>` : ''}`, page = (key, t, s, body) => ({ key, kind: 'src', head: head(t, s), rows: [body], after: '' });
+  if (!k) return null;
+  if (k[0] === 'r') {
+    const r = sentBy(k); if (!r) return null; const i = r.item, lone = i.kind !== 'yt' && i.kind !== 'rss', n = frRows.indexOf(k), next = n >= 0 && sentBy(frRows[n + 1] || '');
+    return { key: k, kind: i.kind, one: true, lone, head: '', rows: [lone ? loneArticle(i) : readArticle(i)], after: next ? goNext(plainTitle(next.item)) : '',
+      mine: `<div class="from1">${face(r.who)}<div><b><button data-fr="${esc('p|' + r.who)}">${esc(r.who)}</button></b><small>to ${r.all ? 'everyone' : 'you'}, ${agoS(r.ts)} ago</small>${r.note ? `<p>${esc(r.note)}</p>` : ''}</div>${thankBtn(r)}</div>` };
+  }
+  if (k[0] === 'p') {
+    const w = k.slice(2), rs = frSent().filter(r => r.who === w), ts = talksWith(w), c = chatWith(w), m = c && c.msgs[c.msgs.length - 1], sec = (t, l) => l.length ? `<h2 class="linked">${t}</h2>${l.join('')}` : '';
+    return { key: k, kind: 'src', after: '', head: `<div class="hero">${face(w)}<div><h1>${esc(w)}</h1><p class="sub">${[rs.length ? plural(rs.length, 'thing') + ' sent your way' : '', ts.length ? plural(ts.length, 'topic') + ' in common' : ''].filter(Boolean).join(', ') || 'You have not talked here yet'}</p></div></div>`,
+      rows: [(m ? `<button class="lastm" data-a="fr-write"><small>${m.channel === 'me' ? 'You wrote' : 'Last message'}, ${agoS(m.ts)} ago</small><span>${esc(cutText(msgText(m), 150) || 'shared something')}</span>${ic('right')}</button>` : '')
+        + sec('Sent your way', rs.map(r => `<div class="gift">${refCard(r.item)}<div class="say1">${r.note ? `<p>${esc(r.note)}</p>` : ''}${thankBtn(r)}</div></div>`))
+        + sec('Talking about', ts.slice(0, 30).map(t => `<button class="tp" data-gotopic="${esc(topicKey(t.stream, t.topic))}"><b>${esc(t.topic)}</b><small>${esc(cap(t.stream))}, ${agoS(t.last_ts)} ago</small>${ic('right')}</button>`))
+        + (rs.length || ts.length || m ? '' : '<p class="empty">Share something from the feed, or recommend it, and it starts here.</p>')] };
+  }
+  if (k === '+invite') {
+    const name = (frGroup && frGroup.realm) || 'our group', org = z.organizer || z.email;
+    const letter = `I read with some friends in ${name}. Come along!\n\n${z.invite ? `1. Open this and make your account:\n${z.invite}` : `1. Zulip will e-mail you an invitation to ${siteUrl(z.site)}. Make your account there.`}\n\n2. In feedel, go to Friends, choose "Join with a code" and paste this:\n${frCode || '…'}${org ? `\n\nIf you get stuck, write to ${org}` : ''}`;
+    return page('+invite', 'Invite someone', 'They need two things: a way into the group, and a code that points their feedel at it. This message has both.', `<div class="set">
+      <div class="letter"><textarea id="letter" rows="11" aria-label="The message">${esc(frLetter ?? letter)}</textarea><div class="row"><button class="solid" data-a="fr-copy">Copy the message</button><button class="link" data-a="fr-copycode">Copy only the code</button>${frLetter !== null ? '<button class="link" data-a="fr-letter">Write it again</button>' : ''}</div></div>
+      <label class="fl"><span><b>Invitation link</b><small>${z.invite ? 'Anyone with it can enter the group.' : 'There is none yet. Paste a reusable one from Zulip, or have it made here.'}</small></span><input data-set="z_invite" value="${esc(z.invite || '')}" placeholder="Paste one from Zulip" autocomplete="off"></label>
+      <div class="fl"><span><b>${z.invite ? 'Make a new link' : 'Make a link'}</b><small>Zulip allows it if you may invite people there.</small></span><button class="soft" data-a="fr-mklink">Make it</button></div>
+      <label class="fl"><span><b>Who to ask</b><small>Your e-mail, in case they get stuck. It travels in the code.</small></span><input data-set="z_organizer" value="${esc(z.organizer || '')}" placeholder="${esc(z.email || 'you@example.com')}" autocomplete="off"></label>
+      <form class="fl tall" id="frmail"><span><b>Or let Zulip e-mail them</b><small>It sends the way in. The code is still yours to send.</small></span><div class="row"><input id="fremails" placeholder="ana@example.com, juan@example.com" aria-label="E-mail addresses" autocomplete="off"><button class="soft">Send invitations</button></div></form></div>`);
+  }
+  if (k === '+group') {
+    const g = frGroup, share = new Set([...(z.all_streams || []), z.recs_stream]);
+    return page('+group', esc((g && g.realm) || z.site.replace(/^https?:\/\//, '')), `Your group lives on Zulip (<a href="${esc(siteUrl(z.site))}" target="_blank" rel="noopener">${esc(z.site.replace(/^https?:\/\//, ''))}</a>)${g ? `. You are <b>${esc(g.name)}</b> there` : ''}. You can keep talking from its apps when you are away from here.`,
+      `${frErr ? `<p class="alert"><b>It did not answer.</b> ${esc(frErr)}</p>` : ''}<div class="faces">${frNames().map(w => `<button data-fr="${esc('p|' + w)}">${face(w)}${esc(w)}</button>`).join('')}</div>
+       <h2 class="linked">Streams</h2>${(z.shown_streams || []).map(n => `<button class="tp" data-gostream="${esc(n)}"><b>${esc(cap(n))}</b><small>${n === z.recs_stream ? 'recommendations go here' : share.has(n) ? 'what you share goes here' : 'shown in Talk'}</small>${ic('right')}</button>`).join('')}
+       <p class="row"><button class="soft" data-a="fr-subscribe">Join the streams I am missing</button></p>`);
+  }
+  if (k === '+join') {
+    const on = inGroup(), coded = !!z.site && !on, form = c => `<form id="frcodeform" class="row"><input id="frcode" placeholder="It starts with qf1." aria-label="Setup code" autocomplete="off"><button class="solid">Use it</button></form>${c || ''}`;
+    return page('+join', on ? 'Join another group' : 'Join with a code', on ? `You are in ${esc((frGroup && frGroup.realm) || z.site)}. feedel holds one group at a time, so this would take its place.` : 'A friend copies it from their feedel, under Friends, and sends it to you.', `<ol class="stp">
+      <li class="${coded ? '' : 'now'}">${stepN(1, coded && 'done')}<div><b>Paste the code</b>${coded ? `<p>It points at ${esc(z.site.replace(/^https?:\/\//, ''))}.</p><details><summary>Use another code</summary>${form()}</details>` : form()}</div></li>
+      <li class="${coded ? 'now' : ''}">${stepN(2)}<div><b>Make your account</b><p>On the group’s Zulip, if you have none there. It opens in your browser.</p>${!coded ? '' : z.invite ? `<a class="soft" href="${esc(z.invite)}" target="_blank" rel="noopener">Open the invitation ${ic('ext')}</a>` : z.organizer ? `<a class="soft" href="mailto:${esc(z.organizer)}?subject=${encodeURIComponent('feedel: can I join the group?')}">The code has no invitation: ask ${esc(z.organizer)}</a>` : `<a class="soft" href="${esc(siteUrl(z.site))}" target="_blank" rel="noopener">Open their Zulip ${ic('ext')}</a>`}</div></li>
+      <li class="${coded ? 'now' : ''}">${stepN(3)}<div><b>Connect it</b><p>Copy your API key from your account there${coded ? `: <a href="${esc(siteUrl(z.site))}/#settings/account-and-privacy" target="_blank" rel="noopener">Account &amp; privacy</a>` : ''}.</p>${coded ? `<form id="frconnect" class="ask"><label>E-mail<input id="frmailin" value="${esc(z.email || '')}" placeholder="The one you used there" autocomplete="off"></label><label>API key<input id="frkey" type="password" autocomplete="off"></label><div class="row"><button class="solid">Connect</button><span class="meta" id="frst"></span></div></form>` : ''}</div></li></ol>`);
+  }
+  return page('+new', 'Start a group', 'feedel talks to your friends through Zulip: free for small groups, writes formulas, and has its own apps.', `<ol class="stp">
+    <li class="now">${stepN(1)}<div><b>Create the organization</b><p>It takes a couple of minutes.</p><a class="soft" href="https://zulip.com/new/" target="_blank" rel="noopener">Open zulip.com/new ${ic('ext')}</a></div></li>
+    <li class="now">${stepN(2)}<div><b>Connect it here</b><p>With its address, your e-mail and your API key. After that, this page hands out the invitations.</p><button class="soft" data-settings="zulip">Go to Zulip settings</button></div></li>
+    <li class="now">${stepN(3)}<div><b>Get the streams</b><p><code>feedel</code> for what you share and <code>recommendations</code> for what you recommend. “Join the streams I am missing”, under Your group, creates them.</p></div></li></ol>`);
+}
+async function friendClick(b) {
+  const a = b.dataset.a, busy = async (what, f) => { const was = b.textContent; b.disabled = true; b.textContent = what; try { await f(); } catch (e) { toast(e.message, 6000); } if (b.isConnected) { b.disabled = false; b.textContent = was; } };
+  if (a === 'fr-write') { const w = frOpen.slice(2), c = chatWith(w), p = (frAll || []).find(x => x.name === w); leave('messages', () => { if (c) openMsg(c.id); else { msgTo = p ? p.email : ''; writeTo(); } }); }
+  if (a === 'fr-copy' || a === 'fr-copycode') { const t = a === 'fr-copy' ? $('#letter').value : frCode; copyText(t, a === 'fr-copy' ? 'Copied. Send it however you like' : 'The code is copied'); }
+  if (a === 'fr-letter') { frLetter = null; drawReader(); }
+  if (a === 'fr-check') { b.disabled = true; await loadFriends(); b.disabled = false; toast(frErr || `Connected as ${frGroup.name}`, 4000); }
+  if (a === 'fr-subscribe') busy('Joining…', async () => { const s = await api('/api/zulip/subscribe', {}); toast([s.subscribed.length ? 'Joined ' + s.subscribed.join(', ') : 'You were already in all of them', s.unauthorized.length ? 'not allowed into ' + s.unauthorized.join(', ') : ''].filter(Boolean).join('; '), 5000); });
+  if (a === 'fr-mklink') busy('Asking Zulip…', async () => { const r = await api('/api/zulip/invite/link', {}); data.settings.zulip.invite = r.invite; frCode = (await api('/api/zulip/setup_code')).code; toast(r.missing_streams.length ? 'Made. These streams are not on the Zulip yet: ' + r.missing_streams.join(', ') : 'Zulip made a new link', 5000); render(); });
+}
+async function copyText(t, done) { try { await navigator.clipboard.writeText(t); toast(done); } catch (e) { toast('Could not reach the clipboard: select it and copy it', 5000); } }
+function forgetGroup() { talkAll = frAll = frGroup = msgPeople = null; frCode = ''; frLetter = null; frErr = ''; }  // another group, or another account on it
+async function useCode() {
+  const code = $('#frcode').value.trim(); if (!code) { $('#frcode').focus(); return; }
+  if (inGroup() && !confirm('This takes the place of the group you are in now. Go on?')) return;
+  try { const d = await api('/api/zulip/apply_setup', { code }); toast(`It points at ${d.realm || d.site}`); forgetGroup(); document.activeElement.blur(); await load(); } catch (e) { toast(e.message, 6000); }
+}
+async function connectGroup() {
+  const email = $('#frmailin').value.trim(), key = $('#frkey').value.trim(), st = $('#frst');
+  if (!email || !key) { $(email ? '#frkey' : '#frmailin').focus(); return; }
+  st.textContent = 'Connecting…';
   try {
-    const t = await api('/api/zulip/test', {});
-    $('#fr-state').innerHTML = `connected as <b>${esc(t.name)}</b> (${esc(t.email)}) on <b>${esc(t.realm || z.site)}</b> · streams: ${t.streams.map(s => '#' + esc(s)).join(', ')}`;
-    const people = await api('/api/zulip/people');
-    $('#fr-people').innerHTML = people.length ? `<div class="meta" style="margin-top:8px">here with you:</div><div class="people-grid">${people.map(p => `<span class="pill">${esc(p.name)}</span>`).join('')}</div>` : '<div class="meta" style="margin-top:8px">nobody else here yet — invite someone below.</div>';
-    const c = await api('/api/zulip/setup_code');
-    $('#fr-mycode').value = c.code;
-  } catch (e) { $('#fr-state').innerHTML = `<span class="warn">${esc(e.message)}</span>`; }
+    await api('/api/settings', { zulip: { email, api_key: key } });
+    let t; try { t = await api('/api/zulip/test', {}); } catch (e) { await api('/api/settings', { zulip: { clear_key: true } }); throw e; }  // a key that does not work is not kept
+    let missed = ''; try { await api('/api/zulip/subscribe', {}); } catch (e) { missed = e.message; }
+    document.activeElement.blur(); forgetGroup(); frOpen = '+group'; await api('/api/zulip/refresh', {}).catch(() => 0); await load(); toast(missed ? 'You are in, but not in its streams: ' + missed : `You are in, as ${t.name}`, 5000);
+  } catch (e) { if (st.isConnected) st.textContent = e.message; else toast(e.message, 6000); }
 }
-function showSteps(d) {
-  $('#fr-steps').hidden = false;
-  $('#fr-realm').textContent = d.realm ? `(${d.realm}, ${d.site})` : `(${d.site})`;
-  const inv = $('#fr-invite'), no = $('#fr-noinvite');
-  if (d.invite) { inv.href = d.invite; inv.hidden = false; no.hidden = true; }
-  else { inv.hidden = true; no.hidden = false; $('#fr-ask').href = d.organizer ? `mailto:${d.organizer}?subject=${encodeURIComponent('feedel: can I join the group?')}` : (d.site + '/accounts/go/'); }
-  $('#fr-keypage').href = (d.site.startsWith('http') ? d.site : 'https://' + d.site) + '/#settings/account-and-privacy';
+async function mailInvites() {
+  const f = $('#fremails'), b = $('#frmail button'); if (!/@/.test(f.value)) { f.focus(); return; }
+  b.disabled = true;
+  try { const r = await api('/api/zulip/invite/email', { emails: f.value }); f.value = ''; toast(`Zulip invited ${r.sent.join(', ')}. Send them the code too`, 7000); } catch (e) { toast(e.message, 6000); }
+  b.disabled = false;
 }
-async function friendsClick(b) {
-  const st = id => $(id);
-  if (b.id === 'fr-apply') {
-    const code = $('#fr-code').value.trim(); if (!code) return;
-    try { const d = await api('/api/zulip/apply_setup', { code }); toast(`pointed at ${d.realm || d.site}`); await load(); showSteps(d); $('#fr-code').value = ''; }
-    catch (e) { toast(e.message, 5000); }
-  }
-  if (b.id === 'fr-connect') {
-    st('#fr-connect-status').textContent = 'connecting…';
-    try {
-      await api('/api/settings', { zulip: { email: $('#fr-email').value, api_key: $('#fr-key').value } });
-      const t = await api('/api/zulip/test', {});
-      const s = await api('/api/zulip/subscribe', {});
-      st('#fr-connect-status').textContent = `connected as ${t.name}; subscribed to ${s.streams.map(x => '#' + x).join(', ')}`;
-      $('#fr-key').value = ''; await load(); renderFriends();
-    } catch (e) { st('#fr-connect-status').textContent = e.message; }
-  }
-  if (b.id === 'fr-test') { try { const t = await api('/api/zulip/test', {}); toast(`connected as ${t.name} on ${t.realm || t.stream}`); renderFriends(); } catch (e) { toast(e.message, 5000); } }
-  if (b.id === 'fr-subscribe') { try { const s = await api('/api/zulip/subscribe', {}); $('#fr-note').textContent = `subscribed: ${s.subscribed.join(', ') || 'nothing new'}${s.already.length ? ' · already: ' + s.already.join(', ') : ''}${s.unauthorized.length ? ' · not allowed: ' + s.unauthorized.join(', ') : ''}`; } catch (e) { $('#fr-note').textContent = e.message; } }
-  if (b.id === 'fr-mklink') { st('#fr-invite-status').textContent = 'asking Zulip for a link…'; try { const r = await api('/api/zulip/invite/link', {}); $('#fr-link').value = r.invite; st('#fr-invite-status').textContent = 'invitation link created' + (r.missing_streams.length ? ` (streams not on the Zulip yet: ${r.missing_streams.join(', ')})` : ''); const c = await api('/api/zulip/setup_code'); $('#fr-mycode').value = c.code; } catch (e) { st('#fr-invite-status').textContent = e.message; } }
-  if (b.id === 'fr-sendmail') { st('#fr-invite-status').textContent = 'sending…'; try { const r = await api('/api/zulip/invite/email', { emails: $('#fr-emails').value }); st('#fr-invite-status').textContent = `Zulip e-mailed invitations to ${r.sent.join(', ')}. send them the setup code too.`; $('#fr-emails').value = ''; } catch (e) { st('#fr-invite-status').textContent = e.message; } }
-  if (b.id === 'fr-copycode') { try { await navigator.clipboard.writeText($('#fr-mycode').value); toast('setup code copied — send it to your friend'); } catch (e) { toast('select the code and copy it'); } }
-}
-let frTimer = null;
-function queueInviteSave() { clearTimeout(frTimer); frTimer = setTimeout(async () => { try { data.settings = await api('/api/settings', { zulip: { invite: $('#fr-link').value, organizer: $('#fr-organizer').value } }); const c = await api('/api/zulip/setup_code'); $('#fr-mycode').value = c.code; } catch (e) { toast(e.message); } }, 600); }
 
 async function loadSync() {
   let s;
@@ -1847,7 +2071,7 @@ async function readMsgs(x) {
   try { const r = await api('/api/messages/update', { ids, read: true }); setMsgCount(r.unread); } catch (e) { /* asked again the next time it is opened */ }
 }
 function openMsg(id) {
-  captureDrafts(); const x = msgOf(id), again = id === msgOpen; msgOpen = id; msgQuiet = false;
+  captureDrafts(); cameFrom = null; const x = msgOf(id), again = id === msgOpen; msgOpen = id; msgQuiet = false;
   if (!again) { msgWhole = false; msgFresh = new Set(x ? unreadIn(x).map(m => m.id) : []); }
   document.body.classList.add('reading'); markCurrent(true); drawReader();
   if (x) readMsgs(x);
@@ -1877,8 +2101,8 @@ async function archiveMsg(x, on) {
   toast(on ? 'Archived' : 'Back in your messages', 7000, async () => { await archiveMsg(x, !on); msgOpen = x.id; loadMessages(); });
 }
 function msgActs() {
-  const x = msgOf(msgOpen); if (!x) return '';
-  return `<button class="plain" data-a="msg-archive">${ic('archive')}<span>${x.gone ? 'Unarchive' : 'Archive'}</span></button>` + (x.msgs.some(m => m.channel !== 'me') ? `<button class="plain" data-a="msg-unread">${ic('messages')}<span>Mark unread</span></button>` : '');
+  const x = msgOf(msgOpen), back = backAct(); if (!x) return back;
+  return back + `<button class="plain" data-a="msg-archive">${ic('archive')}<span>${x.gone ? 'Unarchive' : 'Archive'}</span></button>` + (x.msgs.some(m => m.channel !== 'me') ? `<button class="plain" data-a="msg-unread">${ic('messages')}<span>Mark unread</span></button>` : '');
 }
 const clockAt = ts => new Date(ts * 1000).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 const ONLY = 80;  // of a long exchange, until you ask for the rest
@@ -1927,8 +2151,6 @@ document.addEventListener('change', async e => {
   catch (err) { m.body = was; cb.checked = !cb.checked; paint(); toast(err.message); }
 });
 
-// the settings panel shows the MCP address of this very instance (the port can differ from the default)
-(function mcpAddress() { const u = location.origin + '/mcp'; const e = $('#mcp_url'), c = $('#mcp_cmd'); if (e) e.textContent = u; if (c) c.textContent = 'claude mcp add --transport http feedel ' + u; })();
 function showUpdate(u) {
   const n = $('#update'); if (!n) return;
   if (!u || !u.available) { n.hidden = true; return; }
@@ -1940,75 +2162,7 @@ function showUpdate(u) {
   $('#update-go').hidden = u.mode === 'none';
   n.hidden = false;
 }
-function fillUpdate(u) {
-  u = u || {}; const st = $('#upd_status'); if (!st) return;
-  const l = u.local || {}, r = u.remote || {};
-  st.textContent = `this copy: ${l.short || 'unknown build'}${l.date ? ' (' + new Date(l.date).toLocaleDateString() + ')' : ''}` +
-    (r.short ? ` · GitHub: ${r.short}${r.date ? ' (' + new Date(r.date).toLocaleDateString() + ')' : ''}${u.available ? (u.ready ? ' · downloaded, goes in at the next start' : ' · newer') : ' · same'}` : '') +
-    (u.error ? ` · ${u.error}` : '');
-  $('#s_auto_update').checked = u.auto !== false && (data.settings.auto_update !== false);
-  $('#gh_token_state').textContent = u.token_set ? 'a token is saved; leave the field empty to keep it' : (u.mode === 'exe' || u.mode === 'git') ? '' : 'this copy cannot update itself';
-}
-async function updateClick(b) {
-  if (b.id === 'upd_check') { b.disabled = true; try { const u = await api('/api/update?check=1'); fillUpdate(u); showUpdate(u); } catch (e) { toast(e.message); } finally { b.disabled = false; } return; }
-  if (b.id === 'update-go') {
-    b.disabled = true; $('#update-status').textContent = 'working…';
-    try { const r = await api('/api/update/apply', {}); $('#update-status').textContent = r.restarting ? 'restarting… the page reloads when it is back' : 'done'; if (r.restarting) setTimeout(() => location.reload(), 6000); }
-    catch (e) { $('#update-status').textContent = e.message; b.disabled = false; }
-  }
-}
-let claudeSt = null;
-async function fillClaude() {
-  const st = $('#cl_state'); if (!st) return;
-  try { claudeSt = await api('/api/claude/status'); } catch (e) { st.textContent = e.message; return; }
-  const c = claudeSt;
-  st.innerHTML = (c.cli ? '' : '<span class="warn">Claude Code is not installed on this computer · </span>') +
-    (c.mcp_installed ? 'connected: Claude Code knows this feedel as <b>feedel</b>' : c.mcp_other_url ? `registered with another address (${esc(c.mcp_other_url)}) · ` : 'not connected · ');
-  $('#cl_mcp').textContent = c.mcp_installed ? 'reconnect' : 'connect'; $('#cl_mcp_off').hidden = !c.mcp_installed;
-  const b = c.briefing || {};
-  $('#br_on').checked = !!b.on; $('#br_time').value = b.time || '08:00'; $('#br_days').value = b.days || 'daily';
-  $('#br_name').value = b.name || ''; $('#br_language').value = b.language || ''; $('#br_profile').value = b.profile || ''; $('#br_extra').value = b.extra || '';
-  const r = c.last_run, sk = c.skipped;
-  $('#br_last').innerHTML = (r ? `last run ${ago(r.at)} ago (${esc(r.trigger)}): ${r.ok ? 'ok' : `<span class="warn">${esc((r.output || 'failed').slice(0, 160))}</span>`}` : (b.on ? 'not run yet' : '')) +
-    (sk && (!r || sk.at > r.at) ? ` · <span class="warn">${ago(sk.at)} ago: ${esc(sk.why)}</span>` : '');
-  $('#br_task').textContent = c.task_file ? 'update the Claude Code scheduled task' : 'also install it as a Claude Code scheduled task';
-}
-async function claudeClick(b) {
-  const patch = () => ({ on: $('#br_on').checked, time: $('#br_time').value, days: $('#br_days').value, name: $('#br_name').value, language: $('#br_language').value, profile: $('#br_profile').value, extra: $('#br_extra').value });
-  try {
-    if (b.id === 'cl_mcp') { b.disabled = true; const r = await api('/api/claude/mcp', { on: true }); toast(r.installed ? `connected (${r.how})` : 'could not confirm the connection: ' + (r.note || '')); }
-    if (b.id === 'cl_mcp_off') { b.disabled = true; await api('/api/claude/mcp', { on: false }); toast('disconnected'); }
-    if (b.id === 'br_save') { await api('/api/claude/briefing', patch()); toast('briefing saved'); }
-    if (b.id === 'br_run') { await api('/api/claude/briefing', patch()); await api('/api/claude/briefing/run', {}); toast('running… it takes a minute or two; the note lands in messages', 6000); setTimeout(fillClaude, 90000); }
-    if (b.id === 'br_prompt') { await api('/api/claude/briefing', patch()); const t = await api('/api/claude/briefing/prompt'); let box = $('#br_prompt_box'); if (!box) { box = document.createElement('pre'); box.id = 'br_prompt_box'; box.className = 'cmd'; b.closest('.row').after(box); } box.textContent = t; }
-    if (b.id === 'br_task') { await api('/api/claude/briefing', patch()); const r = await api('/api/claude/briefing/task', {}); toast('written: ' + r.path + ' · set its time under Scheduled in Claude Code', 8000); }
-  } catch (e) { toast(e.message, 6000); }
-  finally { b.disabled = false; await fillClaude(); }
-}
-function fillInstagram(ig) {
-  ig = ig || {};
-  const st = $('#ig_status'); if (!st) return;
-  st.textContent = ig.on ? `connected as @${ig.username}${ig.expires ? ' · token until ' + new Date(ig.expires * 1000).toLocaleDateString() : ''}` : 'not connected';
-  const hint = $('#ig_hint'); if (hint) {
-    hint.hidden = !(ig.on && !ig.error);
-    hint.textContent = !ig.on || ig.error ? '' : ig.account_type && ig.account_type === 'PERSONAL' ? 'Meta hands messages only to professional accounts: switch yours to Creator in the Instagram app, then generate the token again.'
-      : ig.empty ? 'Meta answers, but lists no conversation. While the Meta app is unpublished it hands over only the conversations with the app’s testers: in the dashboard set a privacy policy URL under App settings → Basic (feedel’s PRIVACY.md page will do) and press Publish; no review is involved. Also check that "allow access to messages" is on under Instagram → Messages → Connected tools.'
-      : 'your conversations arrive in the messages tab on every refresh';
-  }
-  $('#ig_disconnect').hidden = !ig.on; $('#ig_connect').textContent = ig.on ? 'replace token' : 'connect';
-  const ck = $('#ig_ck_state'); if (ck) { ck.textContent = ig.cookies ? `a session is imported; reels use it` : ig.browser ? `no session imported yet (would read ${ig.browser})` : 'no session imported yet'; $('#ig_cookies').textContent = ig.cookies ? 'import again' : "import my browser's Instagram session"; }
-}
-async function igClick(b) {
-  if (b.id === 'ig_connect') {
-    const token = $('#ig_token').value.trim(); if (!token) { toast('paste the token first'); return; }
-    b.disabled = true; $('#ig_status').textContent = 'checking with Meta…';
-    try { const r = await api('/api/ig/connect', { token }); $('#ig_token').value = ''; toast(`connected as @${r.username}${r.new ? ` · ${r.new} new message${r.new === 1 ? '' : 's'}` : ''}`); await load(); fillInstagram((data.settings || {}).instagram); if (r.error) $('#ig_status').textContent += ' · ' + r.error; }
-    catch (e) { $('#ig_status').textContent = e.message; }
-    finally { b.disabled = false; }
-  }
-  if (b.id === 'ig_disconnect') { await api('/api/ig/disconnect', {}); await load(); fillInstagram((data.settings || {}).instagram); }
-  if (b.id === 'ig_cookies') { b.disabled = true; try { const r = await api('/api/ig/cookies', {}); toast(`${r.cookies} Instagram cookies from ${r.browser}${r.session ? '' : ' (but no sessionid: are you signed in there?)'}`, 6000); await load(); fillInstagram((data.settings || {}).instagram); } catch (e) { toast(e.message, 9000); } finally { b.disabled = false; } }
-}
+async function applyUpdate() { const r = await api('/api/update/apply', {}); if (r.restarting) { toast('Restarting… the page reloads when it is back', 9000); setTimeout(() => location.reload(), 6000); } return r; }
 function setMsgCount(n) { const e = $('#msgcnt'); if (e) e.textContent = n || ''; }
 
 /* ------------------------------------------------------------ "take to claude": the item as the opening prompt of a new conversation */
@@ -2059,11 +2213,21 @@ document.addEventListener('click', async e => {
   }
   const b = e.target.closest('button');
   if (!b) return;
-  if (b.dataset.v) { closeOver(); captureDrafts(); view = b.dataset.v; cameFrom = null; document.body.classList.remove('reading'); $('main').scrollTop = 0; location.hash = view === 'feed' ? '' : view; render(); if (view === 'following') { loadSubs(); loadSync(); } else if (view === 'messages') loadMessages(); else { if (view === 'talk' && talkAll) loadTalk(); load(); } return; }
-  if (b.id && b.id.startsWith('fr-')) { friendsClick(b); return; }
+  if (b.dataset.v) { closeOver(); captureDrafts(); view = b.dataset.v; cameFrom = null; document.body.classList.remove('reading'); $('main').scrollTop = 0; location.hash = view === 'feed' ? '' : view; render(); if (view === 'following') { loadSubs(); loadSync(); } else if (view === 'messages') loadMessages(); else if (view === 'settings') { setHit = ''; askClaude(); askInstagram(); } else { if (view === 'friends' && frAll) loadFriends(); if (view === 'talk' && talkAll) loadTalk(); load(); } return; }
+  if (b.dataset.fr) { openFriend(b.dataset.fr); return; }
+  if (b.dataset.frf) { frKind = b.dataset.frf; render(); $('#frindex').scrollTop = 0; return; }
+  if (b.id === 'frinvite') { openFriend('+invite'); return; }
+  if (b.dataset.gotopic) { leave('talk', () => openTopic(b.dataset.gotopic)); return; }
+  if (b.dataset.gostream) { talkKind = b.dataset.gostream; talkOpen = null; leave('talk'); return; }
+  if (b.dataset.a && b.dataset.a.startsWith('fr-')) { friendClick(b); return; }
   if (b.id === 'compact') { setCompact(!document.body.classList.contains('compact')); return; }
-  if (b.dataset.st) { showSettingsTab(b.dataset.st); return; }
-  if (b.dataset.settings) { closeOver(); $('#settings').hidden = false; showSettingsTab(b.dataset.settings); fillSettings(); return; }
+  if (b.dataset.settings) { toSettings(b.dataset.settings); return; }
+  if (b.dataset.page) { openSet(b.dataset.page); return; }
+  if (b.dataset.do) { setDo(b); return; }
+  if (b.dataset.pick) { const n = b.dataset.pick.indexOf(':'), k = b.dataset.pick.slice(0, n), v = b.dataset.pick.slice(n + 1); if (k === 'theme' || k === 'tone') setLook(k, v); else { if (claudeSt) claudeSt.briefing[k.slice(3)] = v; put(k, v); } render(); return; }
+  if (b.dataset.unword !== undefined) { $('#wordin').blur(); data.settings.block_words = data.settings.block_words.filter(w => w !== b.dataset.unword); put('block_words', data.settings.block_words); render(); return; }
+  if (b.dataset.copy) { copyText(b.dataset.copy, 'Copied'); return; }
+  if (b.dataset.gofollow !== undefined) { leave('following', () => openSubPage('+add')); loadSubs(); loadSync(); return; }
   if (b.dataset.a && b.dataset.a.startsWith('msg-')) { msgClick(b); return; }
   if (b.dataset.msg) { openMsg(b.dataset.msg); return; }
   if (b.dataset.msgf) { msgKind = b.dataset.msgf; render(); $('#msgindex').scrollTop = 0; return; }
@@ -2140,14 +2304,12 @@ document.addEventListener('click', async e => {
   if (b.id === 'rf') { const one = ['yt', 'tw', 'rss', 'arxiv'].includes(kindFilter); toast(one ? `Refreshing ${KIND_LABEL[kindFilter]}…` : 'Refreshing…'); await api('/api/refresh' + (one ? '?kind=' + kindFilter : ''), {}); setTimeout(() => load(true), 1500); return; }
   if (b.id === 'ytolder') { b.disabled = true; b.textContent = 'Asking YouTube for older videos…'; try { const r = await api('/api/yt/older_all', {}); toast(`${r.new} older video${r.new === 1 ? '' : 's'} from ${r.channels} channels${r.errors ? ` (${r.errors} failed)` : ''}`, 5000); limits.yt = (limits.yt || data.page || 120) + (data.page || 120); await load(); } catch (e) { toast(e.message, 5000); indexSig['#index'] = ''; render(); } return; }
   if (b.id === 'loadmore') { behind.forEach(k => { limits[k] = (limits[k] || data.page || 120) + (data.page || 120); }); b.disabled = true; b.textContent = 'Loading…'; await load(); return; }
-  if (b.id === 'gear') { const p = $('#settings'), on = p.hidden; closeOver(); p.hidden = !on; if (on) fillSettings(); return; }
-  if (b.id === 's_save') { saveSettings(); return; }
-  if (b.id === 'z_test') { testZulip(); return; }
-  if (b.id === 'ig_connect' || b.id === 'ig_disconnect' || b.id === 'ig_cookies') { igClick(b); return; }
-  if (b.id === 'yt_cookies') { b.disabled = true; try { const r = await api('/api/yt/cookies', {}); toast(`${r.cookies} YouTube cookies from ${r.browser}${r.session ? '' : ' (but no sign-in cookie: are you signed in there?)'}`, 6000); await load(); } catch (e) { toast(e.message, 9000); } finally { b.disabled = false; } return; }
-  if (b.id === 'cl_mcp' || b.id === 'cl_mcp_off' || (b.id && b.id.startsWith('br_'))) { claudeClick(b); return; }
-  if (b.id === 'upd_check' || b.id === 'update-go') { updateClick(b); return; }
-  if (b.id === 'quit') { if (confirm('stop feedel? the page will stop updating until you start it again.')) { await api('/api/quit', {}); document.body.innerHTML = '<main><p class="meta">feedel stopped. start it again to continue.</p></main>'; } return; }
+  if (b.id === 'update-go') { b.disabled = true; $('#update-status').textContent = 'Working…'; try { await applyUpdate(); } catch (e) { $('#update-status').textContent = e.message; b.disabled = false; } return; }
+  if (b.dataset.a === 'thanks') {
+    b.disabled = true; const id = +b.dataset.rec;
+    try { await api('/api/recs/thanks', { msg_id: id }); } catch (err) { b.disabled = false; toast(err.message); return; }
+    [...data.recs.cards.flatMap(c => c.by), ...Object.values(data.recs.by_id).flat()].forEach(x => { if (x.msg_id === id) x.thanked = true; }); render(); return;
+  }
   if (b.id === 'importbtn') { const t = $('#paste').value.trim(); if (t) { importText(t, ''); $('#paste').value = ''; } return; }
   if (b.id === 'gconnect') { connectGoogle(); return; }
   if (b.id === 'gdisconnect') { await api('/api/sync/google/disconnect', {}); loadSync(); return; }
@@ -2192,9 +2354,8 @@ document.addEventListener('click', async e => {
   if (b.dataset.a === 'share-send') { sendShare(art); return; }
   if (b.dataset.a === 'share-rec') { showPeople(art.querySelector('.share')); return; }
   if (b.dataset.a === 'share-send-rec') { sendShare(art, true); return; }
-  if (b.dataset.a === 'thanks') { b.disabled = true; try { await api('/api/recs/thanks', { msg_id: +b.dataset.msg }); b.textContent = 'thanked'; } catch (err) { b.disabled = false; toast(err.message); } return; }
   if (b.dataset.a === 'share-cancel') { art.querySelector('.share')?.remove(); return; }
-  if (b.dataset.a === 'share-settings') { $('#settings').hidden = false; fillSettings(); return; }
+  if (b.dataset.a === 'share-settings') { toSettings('zulip'); return; }
   if (b.dataset.a === 'abs') { const a = art.querySelector('.abs'), l = art.querySelector('.acts [data-a=abs]'); a.hidden = !a.hidden; l.textContent = a.hidden ? 'abstract' : 'hide abstract'; if (view !== 'library') { setCur(art); if (!a.hidden && !seen.has(id) && !(view === 'feed' && data.settings.hide_seen)) setMark(id, 'seen', true); } return; }
   if (b.dataset.a === 'citedby' || b.dataset.a === 'refs') { openInspire(art, b.dataset.a === 'refs' ? 'references' : 'citedby'); return; }
   if (b.dataset.a === 'insp-close') { art.querySelector('.inspbox')?.remove(); inspireOpen.delete(id); return; }
@@ -2234,7 +2395,9 @@ document.addEventListener('input', e => {
   if (inp.id === 'why') { editMine({ note: inp.value }); return; }
   if (inp.id === 'mm') { editMine({ min_minutes: inp.value }); return; }
   if (inp.id === 'feedsearch') { feedQuery = inp.value.trim(); ytResults = axResults = null; render(); return; }
-  if (inp.id === 'fr-link' || inp.id === 'fr-organizer') { queueInviteSave(); return; }
+  if (inp.id === 'frq') { drawFrIndex(); markCurrent(); return; }
+  if (inp.id === 'setq') { drawSetIndex(); markCurrent(); return; }
+  if (inp.id === 'letter') { frLetter = inp.value; return; }
   if (inp.id === 'addq') { const k = guessKind(inp.value.trim()); if (k && $('#addkind').value !== k) { $('#addkind').value = k; $('#addhint').textContent = HINTS[k]; } return; }
   if (inp.id === 'libsearch') return renderLibrary();
   if (inp.id === 'talkq') { if (talkAll) { drawTalkIndex(); markCurrent(); } return; }
@@ -2246,6 +2409,8 @@ document.addEventListener('input', e => {
   }
 });
 document.addEventListener('change', async e => {
+  if (e.target.dataset.set) { setChange(e.target); return; }
+  if (e.target.id === 'wordin') { addWord(e.target.value); return; }
   if (e.target.id === 'subsort') { subWide.clear(); e.target.blur(); render(); $('#subindex').scrollTop = 0; }
   if (e.target.id === 'talknew') { e.target.blur(); render(); }
   if (e.target.id === 'msgold') { msgOld = e.target.checked; e.target.blur(); msgOpen = null; loadMessages(); }
@@ -2261,6 +2426,8 @@ $('#addf').addEventListener('submit', e => { e.preventDefault(); addOrSearch(); 
 $('#axsearch').addEventListener('submit', e => { e.preventDefault(); searchArxiv(); });
 $('#musicform').addEventListener('submit', e => { e.preventDefault(); searchMusic(); });
 $('#musicwhat').addEventListener('change', () => { if (musicResults) searchMusic(); });
+document.addEventListener('submit', e => { const f = { frcodeform: useCode, frconnect: connectGroup, frmail: mailInvites, igform: connectInstagram }[e.target.id]; if (f) { e.preventDefault(); f(); } });
+document.addEventListener('toggle', e => { if (e.target.id === 'brprompt') showPrompt(e.target); }, true);
 $('#dockform').addEventListener('submit', e => { e.preventDefault(); sendDock(); });
 $('#writeto').addEventListener('submit', e => { e.preventDefault(); sendNew(); });
 $('#say').addEventListener('focus', () => { const t = view === 'talk' && threads.get(talkOpen); if (t && t.quiet && t.msgs) { t.quiet = false; markRead(t, t.msgs); } const x = view === 'messages' && msgQuiet && msgOf(msgOpen); if (x) { msgQuiet = false; readMsgs(x); } });
@@ -2282,14 +2449,15 @@ document.addEventListener('keydown', e => {
   const inField = e.target.matches && e.target.matches('input, select, textarea, [contenteditable]');
   if (e.key === 'Escape') {
     if (closeOver()) { e.target.blur && e.target.blur(); return; }
-    if (inField) { if (e.target === $('#feedsearch')) { $('#feedsearch').value = ''; feedQuery = ''; ytResults = null; render(); } if (e.target.matches('#libsearch, #subfilter, #talkq, #msgq') && e.target.value) { e.target.value = ''; render(); } e.target.blur(); }
+    if (inField) { if (e.target === $('#feedsearch')) { $('#feedsearch').value = ''; feedQuery = ''; ytResults = null; render(); } if (e.target.matches('#libsearch, #subfilter, #talkq, #msgq, #frq, #setq') && e.target.value) { e.target.value = ''; render(); } e.target.blur(); }
     else { setCur(null); document.body.classList.remove('focus', 'reading'); }
     return;
   }
   if (inField) {
     if (e.key === 'Enter' && e.target.id === 'tagin') { e.preventDefault(); addTags(e.target.value, true); }
     else if (e.key === ',' && e.target.id === 'tagin') { e.preventDefault(); addTags(e.target.value, true); }
-    else if (e.key === 'Enter' && e.target.id === 'why') e.target.blur();
+    else if (e.key === 'Enter' && e.target.id === 'wordin') { e.preventDefault(); addWord(e.target.value); }
+    else if (e.key === 'Enter' && (e.target.id === 'why' || e.target.matches('input[data-set]:not([type=checkbox])'))) e.target.blur();
     else if (e.key === 'Enter' && e.target.id === 'say' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendDock(); }
     else if (e.key === 'Enter' && e.target.id === 'talkq') searchTalk();
     else if (e.key === 'Enter' && e.target === $('#feedsearch') && feedQuery && (kindFilter === 'all' || kindFilter === 'yt') && !entries.length) searchYouTube();
@@ -2297,14 +2465,12 @@ document.addEventListener('keydown', e => {
   }
   const k = e.key;
   if (k === '?') { toggleHelp(); e.preventDefault(); return; }
-  if (k === '/') { const f = searchField(); if (f) { f.focus(); f.select(); e.preventDefault(); } return; }
+  if (k === '/') { const f = searchField(); f.focus(); f.select(); e.preventDefault(); return; }
   if (k === 'j' || k === 'k') { moveCur(k === 'j' ? 1 : -1); e.preventDefault(); return; }
   if ((k === 'Enter' || k === ' ') && e.target.closest && e.target.closest('button, a, summary')) return;  // the button with the focus answers
-  if (onDesk()) {
-    if (k === 'ArrowRight' || k === 'ArrowLeft') { step(k === 'ArrowRight' ? 1 : -1); e.preventDefault(); return; }
-    if (k === 'f') { toggleList(); return; }
-    if (k === ' ') { const s = $('#scroll'); e.preventDefault(); if (s.scrollTop + s.clientHeight >= s.scrollHeight - 4 && view !== 'talk' && view !== 'messages') step(1); else s.scrollBy({ top: s.clientHeight * .85, behavior: 'smooth' }); return; }
-  }
+  if (k === 'ArrowRight' || k === 'ArrowLeft') { step(k === 'ArrowRight' ? 1 : -1); e.preventDefault(); return; }
+  if (k === 'f') { toggleList(); return; }
+  if (k === ' ') { const s = $('#scroll'); e.preventDefault(); if (s.scrollTop + s.clientHeight >= s.scrollHeight - 4 && piles()) step(1); else s.scrollBy({ top: s.clientHeight * .85, behavior: 'smooth' }); return; }
   if (view === 'talk' || view === 'messages') { if (k === 'r' && !$('#dockform').closest('[hidden]') && !$('#dockform').hidden) { $('#say').focus(); e.preventDefault(); } return; }
   const art = curArticle(); if (!art) return;
   const id = art.dataset.id, link = sel => { const l = art.querySelector(sel); if (l) window.open(l.href, '_blank', 'noopener'); };
@@ -2322,16 +2488,13 @@ document.addEventListener('keydown', e => {
 });
 
 try { setCompact(localStorage.getItem('compact') === '1'); } catch (e) { /* ignore */ }
-try { showSettingsTab(localStorage.getItem('settingstab') || 'feed'); } catch (e) { /* ignore */ }
-// settings and the keys float over the page: a click beside them closes them, unless you changed a setting and have not saved it
-let settingsTouched = false;
-function closeOver() { const open = ['#settings', '#help'].filter(x => !$(x).hidden); open.forEach(x => { $(x).hidden = true; }); settingsTouched = false; return open.length > 0; }
-$('#settings').addEventListener('input', () => { settingsTouched = true; });
+try { setOpen = localStorage.getItem('settingspage') || 'feed'; } catch (e) { /* ignore */ }
+// the keys float over the page: a click beside them closes them
+function closeOver() { const h = $('#help'), open = !h.hidden; h.hidden = true; return open; }
 document.addEventListener('click', e => {
   if (e.target.closest('[data-close]')) { closeOver(); e.stopPropagation(); return; }
-  if (($('#settings').hidden && $('#help').hidden) || e.target.closest('.panel.over, .side, #msg') || !e.target.isConnected) return;
-  e.stopPropagation(); e.preventDefault();
-  if (settingsTouched) toast('Save the settings first, or close them with ×'); else closeOver();
+  if ($('#help').hidden || e.target.closest('.panel.over, .side, #msg') || !e.target.isConnected) return;
+  e.stopPropagation(); e.preventDefault(); closeOver();
 }, true);
 document.querySelectorAll('[data-ic]').forEach(e => { e.innerHTML = ic(e.dataset.ic); });
 window.addEventListener('load', () => typeset($('#list')));
@@ -2346,6 +2509,7 @@ $('#addhint').textContent = HINTS.yt;
 if (location.hash === '#following') view = 'following';
 if (location.hash === '#library') view = 'library';
 if (location.hash === '#friends') view = 'friends';
+if (location.hash === '#settings') { view = 'settings'; askClaude(); askInstagram(); }
 if (location.hash === '#talk') view = 'talk';
 if (location.hash === '#messages') view = 'messages';
 if (location.hash === '#inbox') { kindFilter = 'all'; curEntry = 'inbox'; }
