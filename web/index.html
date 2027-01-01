@@ -39,7 +39,7 @@
 
 <div id="help" class="panel over help" hidden>
   <button class="x" data-close aria-label="Close" title="Close (Escape)">×</button>
-  <h2>keys <span class="meta">— on the feed, the library and following</span></h2>
+  <h2>keys <span class="meta">— wherever there is a list to the left</span></h2>
   <dl class="keys">
     <dt>j / k</dt><dd>next / previous: along the list, and inside a day of posts or papers</dd>
     <dt>← / →</dt><dd>previous / next in the list, skipping what is inside</dd>
@@ -50,6 +50,7 @@
     <dt>m</dt><dd>mark seen, unmark</dd>
     <dt>a / p</dt><dd>a paper's abs page / its pdf, in the browser</dd>
     <dt>c / r</dt><dd>who cites a paper / what it cites (INSPIRE)</dd>
+    <dt>r</dt><dd>in talk and messages: write an answer. Enter sends it, Shift+Enter starts a new line</dd>
     <dt>x</dt><dd>fold the item (text, abstract, threads) / unfold it</dd>
     <dt>/</dt><dd>search</dd>
     <dt>Escape</dt><dd>clear the highlight, the search box, this help; bring the list back</dd>
@@ -173,13 +174,13 @@
     <header>
       <label class="find"><span data-ic="search"></span><input id="feedsearch" placeholder="Search your feed" aria-label="Search your feed" autocomplete="off"><kbd>/</kbd></label>
       <div class="kinds" id="chips"></div>
-      <div class="sift"><select id="tagsel" aria-label="Tag"></select><label><input type="checkbox" id="fresh">Only unseen</label></div>
+      <div class="sift"><select id="tagsel" aria-label="Tag"></select><label><input type="checkbox" class="tog" id="fresh">Only unseen</label></div>
     </header>
     <form id="linkform" hidden>
       <input id="linkq" placeholder="Paste any link: it opens here" aria-label="A link to open in feedel" autocomplete="off">
       <button class="solid">Open</button>
     </form>
-    <div id="errs"></div>
+    <div id="errs" class="errs"></div>
     <div id="index" class="index"></div>
     <footer><span class="meta" id="when"></span><span class="grow"></span><button id="linkbtn" title="Open a link here"><span data-ic="plus"></span>Link</button><button id="rf" title="Refresh what the list is showing"><span data-ic="refresh"></span>Refresh</button></footer>
   </div>
@@ -199,6 +200,26 @@
     </header>
     <div id="subindex" class="index"></div>
     <footer><span class="meta" id="subcount"></span><span class="grow"></span><button id="editmany" title="Tags, notes and minimum lengths of everything in this list, one under the other"><span data-ic="lines"></span>Edit as a list</button></footer>
+  </div>
+  <div class="pane" data-for="talk" hidden>
+    <header>
+      <label class="find"><span data-ic="search"></span><input id="talkq" placeholder="Search talk" aria-label="Search talk" autocomplete="off"><kbd>/</kbd></label>
+      <div class="kinds some" id="talkchips"></div>
+      <div class="sift"><label class="first"><input type="checkbox" class="tog" id="talknew">Only new</label><button id="nt_open" class="add"><span data-ic="plus"></span>New topic</button></div>
+    </header>
+    <div id="talkerrs" class="errs"></div>
+    <div id="talkindex" class="index"></div>
+    <footer><span class="meta" id="talkwhen"></span><span class="grow"></span><button id="talkrf" title="Read the conversations again"><span data-ic="refresh"></span>Refresh</button></footer>
+  </div>
+  <div class="pane" data-for="messages" hidden>
+    <header>
+      <label class="find"><span data-ic="search"></span><input id="msgq" placeholder="Search messages" aria-label="Search messages" autocomplete="off"><kbd>/</kbd></label>
+      <div class="kinds some" id="msgchips"></div>
+      <div class="sift"><label class="first"><input type="checkbox" class="tog" id="msgold">Archived</label><button id="msgwrite" class="add" hidden><span data-ic="pen"></span>Write</button></div>
+    </header>
+    <div id="msgerrs" class="errs"></div>
+    <div id="msgindex" class="index"></div>
+    <footer><span class="meta" id="msgwhen"></span><span class="grow"></span><button id="msgrf" title="Look for new messages now"><span data-ic="refresh"></span>Check now</button></footer>
   </div>
   <div id="read">
     <div class="rtools">
@@ -231,6 +252,17 @@
           <input id="musicq" placeholder="An album, an artist, a mood" aria-label="Search YouTube Music" autocomplete="off">
           <select id="musicwhat" aria-label="What to look for"><option value="albums">Albums</option><option value="playlists">Playlists</option></select>
           <button class="solid">Search</button>
+        </form>
+        <form id="newtopic" class="ask" hidden>
+          <label>Where<select id="nt_stream"></select></label>
+          <label>Topic<input id="nt_topic" maxlength="60" placeholder="A few words, so it can be found later" autocomplete="off"></label>
+          <label>First message<textarea id="nt_body" rows="5" placeholder="Markdown and $LaTeX$ work"></textarea></label>
+          <div class="row"><button class="solid" id="nt_send">Post it</button><span class="meta" id="nt_status"></span></div>
+        </form>
+        <form id="writeto" class="ask" hidden>
+          <fieldset id="wr_to"><legend>To</legend></fieldset>
+          <label>Message<textarea id="wr_text" rows="4"></textarea></label>
+          <div class="row"><button class="solid" id="wr_send">Send</button><span class="meta" id="wr_status"></span></div>
         </form>
         <div id="adding" hidden>
           <form id="addf" class="look">
@@ -280,28 +312,11 @@
       </div>
       <div id="after"></div>
     </div>
+    <div id="dock" hidden>
+      <form id="dockform"><textarea id="say" rows="1" aria-label="Your answer"></textarea><button id="docksend">Send</button></form>
+      <small id="docknote"></small>
+    </div>
   </div>
-</section>
-
-<section id="view-talk" hidden>
-  <div class="bar">
-    <div class="chips" id="streams"></div>
-    <span class="grow"></span>
-    <span class="meta" id="talkwhen"></span>
-    <button id="nt_open" class="link">+ topic</button>
-    <button id="talkrf" class="link">refresh</button>
-  </div>
-  <form id="newtopic" class="toolbar" hidden>
-    <input id="nt_topic" placeholder="topic" autocomplete="off" maxlength="60">
-    <textarea id="nt_body" rows="3" placeholder="what is on your mind — markdown and $LaTeX$ work"></textarea>
-    <div class="row"><button class="solid" id="nt_send">post</button><button type="button" class="link" id="nt_cancel">cancel</button><span class="meta" id="nt_status"></span></div>
-  </form>
-  <form id="talksearch" class="row toolbar">
-    <input id="talkq" placeholder="search this stream" autocomplete="off">
-    <button class="link" type="submit">search</button><button type="button" id="talkq_clear" class="link" hidden>back to topics</button>
-  </form>
-  <div id="talkerrs"></div>
-  <div id="talklist"></div>
 </section>
 
 <section id="view-friends" hidden>
@@ -339,28 +354,6 @@
     <h2>no group yet?</h2>
     <p class="meta">Create a Zulip organization at <a href="https://zulip.com/new/" target="_blank" rel="noopener">zulip.com/new</a> (free, a couple of minutes), create the streams you want (the defaults here are <code>feedel</code> and <code>recommendations</code>), then come back and connect under settings. From then on this tab hands out the code and the invitations.</p>
   </div>
-</section>
-
-<section id="view-messages" hidden>
-  <div class="stabs mtabs">
-    <button data-mt="claude">✦ Claude<span class="cnt" id="mcnt-claude"></span></button>
-    <button data-mt="zulip">Zulip<span class="cnt" id="mcnt-zulip"></span></button>
-    <button data-mt="ig">Instagram<span class="cnt" id="mcnt-ig"></span></button>
-  </div>
-  <div class="bar">
-    <span class="meta" id="msg-state">…</span>
-    <span class="grow"></span>
-    <button id="msg-foldall" class="link">fold all</button>
-    <button id="msg-compose" class="link" hidden>write to a friend</button>
-    <button id="msg-refresh" class="link">check now</button>
-    <button id="msg-archived" class="link">show archived</button>
-  </div>
-  <div class="panel" id="msg-composer" hidden>
-    <div class="row"><b>to</b><select id="msg-to"></select></div>
-    <textarea id="msg-text" rows="3" placeholder="sent as a direct message on Zulip"></textarea>
-    <div class="row"><button id="msg-send" class="solid">send</button><button id="msg-cancel" class="link">cancel</button></div>
-  </div>
-  <div id="msglist"></div>
 </section>
 
 </main>

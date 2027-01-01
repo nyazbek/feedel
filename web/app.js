@@ -12,7 +12,7 @@ const ANNOUNCE_RANK = { new: 0, cross: 1, replace: 2 };
 let kwre = null;  // the keyword watches, as one regex, rebuilt at each render
 let curId = null, curIndex = -1;  // the item the keyboard is on
 const SNAP_KEYS = ['kind', 'id', 'cid', 'title', 'author', 'authors', 'ts', 'updated', 'dur', 'tags', 'desc', 'link', 'pdf', 'cats', 'primary', 'by', 'comment', 'announce_date', 'announce_type', 'replaced', 'thread', 'thread_ids', 'thread_started', 'photos', 'video', 'mp4', 'thumb', 'year', 'release', 'music', 'count'];
-const onDesk = () => view === 'feed' || view === 'library' || view === 'following';  // an index to the left, what you open to the right
+const onDesk = () => view !== 'friends';  // an index to the left, what you open to the right
 let libKind = 'all', libTag = null;
 let data = null, subs = null;
 let loadSig = '', refreshPoll = null, refreshPolls = 0;  // while the server is refreshing, the feed is re-read every 3 s
@@ -180,7 +180,7 @@ function render() {
   document.body.dataset.view = view;
   document.body.classList.toggle('desk', onDesk());
   document.querySelectorAll('.views button').forEach(b => b.classList.toggle('on', b.dataset.v === view));
-  ['talk', 'friends', 'messages'].forEach(v => $('#view-' + v).hidden = v !== view);
+  $('#view-friends').hidden = view !== 'friends';
   $('#desk').hidden = !onDesk();
   document.querySelectorAll('.pane').forEach(p => { p.hidden = p.dataset.for !== view; });
   if (!data) return;
@@ -198,107 +198,167 @@ function render() {
 
 /* ------------------------------------------------------------ discussions (Zulip as the backend) */
 
-// the talk tab: the streams from settings, one list of topics per stream (cached until something is posted),
-// or the results of a search within the selected stream
-let talkStream = null, talkTopics = {}, talkSearch = null;
+// The talk tab: to the left the topics of the streams in settings, to the right the one you open, as a conversation.
+// The open topic is an entry of `threads`, so answering, reacting and editing work as they do under an item.
+let talkAll = null, talkAsk = 0, talkBusy = false;  // what /api/zulip/topics said, over every stream
+let talkKind = 'all', talkOpen = null, talkRows = [], talkHits = null;  // talkOpen: a topic's key, '+new' or '+hits'
+const zulipOn = () => !!(data && data.zulip && data.zulip.on);
+const topicOf = key => talkAll && talkAll.topics.find(t => topicKey(t.stream, t.topic) === key);
+function spanLabel(ts) { return Date.now() / 1000 - ts < 6 * 86400 ? cap(dayLabel(ts)) : keptWhen(ts); }
 
-function zulipStreams() { return ((data && data.zulip && data.zulip.streams) || []).map(s => s.name); }
-function curStream() {
-  const ss = zulipStreams();
-  if (!talkStream || !ss.includes(talkStream)) talkStream = ss[0] || (data && data.zulip && data.zulip.stream) || 'feedel';
-  return talkStream;
+async function loadTalk() {
+  if (!zulipOn()) return;
+  const ask = ++talkAsk; talkBusy = true;
+  try { const r = await api('/api/zulip/topics'); if (ask === talkAsk) talkAll = r; }
+  catch (e) { if (ask === talkAsk) talkAll = { topics: (talkAll || {}).topics || [], streams: [], error: e.message }; }
+  if (ask !== talkAsk) return;
+  talkBusy = false;
+  if (view !== 'talk') return;
+  render();
+  const t = threads.get(talkOpen), s = topicOf(talkOpen);
+  if (t && t.msgs && s && s.last_ts + ':' + s.count !== t.sum) readTopic(talkOpen);  // somebody wrote in the one you are reading
 }
-
-async function renderTalk() {
-  const L = $('#talklist');
+function talkChanged() { if (view === 'talk') loadTalk(); else talkAll = null; }  // you wrote something: the list catches up
+function topicTile(t) {
+  return t.item ? `<span class="th${t.item.kind === 'album' || t.item.music ? ' sq' : ''}">${thumbOf(t.item)}</span>` : `<span class="th two">${t.people.slice(-2).map(face).join('')}</span>`;
+}
+const plainText = s => String(s || '').replace(/\$\$?([^$]+)\$\$?/g, '$1').replace(/\\[a-zA-Z]+ ?|[*{}]/g, '');
+function drawTalkIndex() {
+  const all = talkAll.topics, q = $('#talkq').value.trim(), low = q.toLowerCase(), fresh = $('#talknew').checked, streams = ((data.zulip || {}).streams || []).map(s => s.name);
+  if (talkKind !== 'all' && !streams.includes(talkKind)) talkKind = 'all';
+  $('#talkchips').innerHTML = ['all', ...streams].map(s => `<button data-talkf="${esc(s)}" class="${s === talkKind ? 'on' : ''}" aria-pressed="${s === talkKind}"><b>${s === 'all' ? all.length : all.filter(t => t.stream === s).length}</b><span>${s === 'all' ? 'All' : esc(cap(s))}</span></button>`).join('');
+  const errs = [talkAll.error, ...((data.zulip || {}).streams || []).map(s => s.error && `${s.name}: ${s.error}`)].filter(Boolean);
+  $('#talkerrs').innerHTML = errs.length ? `<details class="err"><summary>Zulip could not be read</summary>${esc(errs.join('\n'))}</details>` : '';
+  const at = (data.zulip || {}).at; $('#talkwhen').innerHTML = at ? `Read ${agoS(at)} ago` : '';
+  const l = all.filter(t => (talkKind === 'all' || t.stream === talkKind) && (!fresh || t.new || topicKey(t.stream, t.topic) === talkOpen) && (!q || [t.topic, t.last, ...t.people].some(x => (x || '').toLowerCase().includes(low))));
+  talkRows = l.map(t => topicKey(t.stream, t.topic));
+  let h = '', g = null;
+  for (const t of l) {
+    const d = spanLabel(t.last_ts); if (d !== g) h += `<h4><span>${esc(g = d)}</span></h4>`;
+    h += `<button class="it${t.new ? '' : ' read'}" data-topickey="${esc(topicKey(t.stream, t.topic))}" data-kind="${t.item ? esc(t.item.kind) : 'talk'}">${topicTile(t)}<b>${esc(t.topic)}</b><small>${esc((t.last_who || '') + ': ' + plainText(t.last))}</small><span class="r">${t.new ? `<span class="nn" title="${plural(t.new, 'new message')}">${t.new}</span>` : agoS(t.last_ts)}</span></button>`;
+  }
+  if (q) h += `<div class="tail">${l.length ? '' : 'No topic is called that. '}<button class="link" data-a="talk-search">Search every message for “${esc(cutText(q, 30))}”</button></div>`;
+  else if (!l.length) h = `<div class="empty">${fresh ? 'Nothing new.' : 'Nothing here yet. Start a topic, or share something from the feed.'}</div>`;
+  paintIndex('#talkindex', h);
+}
+function renderTalk() {
+  document.querySelector('.pane[data-for=talk]').classList.toggle('off', !zulipOn());
+  if (!zulipOn()) {
+    $('#talkchips').innerHTML = $('#talkerrs').innerHTML = $('#talkwhen').textContent = ''; talkRows = []; talkOpen = null;
+    paintIndex('#talkindex', '<div class="empty">Talk shows your group’s conversations. Connect one in <button class="link" data-v="friends">Friends</button>.</div>'); drawReader(); return;
+  }
+  if (!talkAll) { paintIndex('#talkindex', '<div class="empty">Reading the conversations…</div>'); drawReader(); if (!talkBusy) loadTalk(); return; }
+  drawTalkIndex();
+  if (!talkOpen && talkRows.length) { talkOpen = talkRows[0]; readTopic(talkOpen, true); }  // shown because something has to be: nothing is marked as read for it
+  markCurrent(); drawReader();
+}
+function openTopic(key) {
   captureDrafts();
-  if (!data.zulip || !data.zulip.on) {
-    $('#streams').innerHTML = ''; $('#talkwhen').textContent = ''; $('#talkerrs').innerHTML = '';
-    L.innerHTML = '<div class="empty">talk reads your group\'s Zulip. set it up under the gear: site, e-mail, API key and a stream.</div>';
-    return;
+  if (talkOpen !== key) threads.delete(talkOpen);
+  talkOpen = key; document.body.classList.add('reading'); if (talkAll) drawTalkIndex(); markCurrent(true);
+  if (key[0] !== '+') { const t = threads.get(key); if (t && t.msgs && t.quiet) { t.quiet = false; markRead(t, t.msgs); } else readTopic(key); }
+  drawReader();
+}
+async function readTopic(key, quiet) {
+  const n = key.indexOf('\n'), s = topicOf(key);
+  let t = threads.get(key); if (!t) threads.set(key, t = { stream: key.slice(6, n), topic: key.slice(n + 1), msgs: null, draft: '', quiet });
+  try { t.msgs = await fetchThread(t); t.error = ''; t.sum = s ? s.last_ts + ':' + s.count : t.sum; } catch (e) { t.error = e.message; }
+  if (view === 'talk' && talkOpen === key) drawReader();
+}
+function talkBox(t) {  // the messages of a topic: one after the other by the same person go together, and a line marks what is new
+  let prev = null, line = t.msgs.findIndex(m => m.fresh); if (line === 0) line = -1;
+  return t.msgs.map((m, k) => { m.same = !!prev && prev.who === m.who && m.ts - prev.ts < 600 && k !== line; prev = m; return (k === line ? '<p class="newline">New since you last looked</p>' : '') + msgHtml(m, t.edit); }).join('');
+}
+function talkView() {
+  const head = (t, s) => `<h1>${t}</h1>${s ? `<p class="sub">${s}</p>` : ''}`;
+  if (talkOpen === '+new') return { key: '+new', kind: 'talk', topic: true, head: head('New topic'), rows: [], after: '' };
+  if (talkOpen === '+hits') {
+    const r = talkHits; if (!r) return { key: '+hits', kind: 'talk', head: head('Asking Zulip…'), rows: [], after: '' };
+    const n = r.topics.reduce((a, t) => a + t.messages.length, 0);
+    return { key: '+hits ' + r.query, kind: 'talk', head: head(n ? plural(n, 'message') : 'Nothing', `${n ? 'With' : 'No message has'} “${esc(r.query)}”${talkKind === 'all' ? '' : ' in ' + esc(talkKind)}`), after: '',
+      rows: r.topics.map(t => `<section class="hits"><h2><button data-topickey="${esc(topicKey(t.stream, t.topic))}">${t.topic_html || esc(t.topic)}</button><span>${esc(cap(t.stream))}</span></h2>${t.messages.map(m => `<div class="msg">${face(m.who)}<div><p class="who"><b>${esc(m.who)}</b>${agoS(m.ts)} ago</p><div class="zc">${m.content}</div></div></div>`).join('')}</section>`) };
   }
-  const stream = curStream();
-  $('#streams').innerHTML = zulipStreams().map(s => `<button data-stream="${esc(s)}" class="${s === stream ? 'on' : ''}">#${esc(s)}</button>`).join('');
-  $('#talkq').placeholder = `search #${stream}`;
-  $('#nt_send').textContent = `post to #${stream}`;
-  const st = (data.zulip.streams || []).find(s => s.name === stream);
-  $('#talkwhen').textContent = st && st.at ? 'read ' + ago(st.at) + ' ago' : '';
-  $('#talkerrs').innerHTML = st && st.error ? `<div class="err">Zulip: ${esc(st.error)}</div>` : '';
-  if (talkSearch && talkSearch.stream === stream) { renderSearch(talkSearch); return; }
-  $('#talkq_clear').hidden = true;
-  let t = talkTopics[stream];
-  if (!t) {
-    if (!L.querySelector('.topic')) L.innerHTML = '<div class="empty">reading the stream…</div>';
-    try { t = await api('/api/zulip/topics?stream=' + encodeURIComponent(stream)); }
-    catch (e) { L.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
-    talkTopics[stream] = t;
-    if (talkStream !== stream || view !== 'talk' || talkSearch) return;  // the reader moved on while this loaded
-    captureDrafts();
-  }
-  if (t.error) $('#talkerrs').innerHTML = `<div class="err">Zulip: ${esc(t.error)}</div>`;
-  if (!t.topics.length) { L.innerHTML = `<div class="empty">nothing in #${esc(stream)} yet. <b>+ topic</b> starts one${st && st.share ? ', and “share” on any item does too' : ''}.</div>`; return; }
-  L.innerHTML = t.topics.map(topicRow).join('');
-  restoreThreads();
-}
-function topicMeta(t) {
-  return `${esc(t.people.join(', '))} · ${t.count} message${t.count > 1 ? 's' : ''} · last ${ago(t.last_ts)} ago${t.new ? ` · <span class="new">${t.new} new</span>` : ''}`;
-}
-function topicActs(t) {
-  return `<div class="acts"><button data-a="disc" data-topic="${esc(t.topic)}" data-stream="${esc(t.stream)}">${threads.has(topicKey(t.stream, t.topic)) ? 'close' : 'open'} discussion</button><a class="faint" href="${zulipTopicUrl(t.topic, t.stream)}" target="_blank" rel="noopener">in Zulip ↗</a></div>`;
-}
-function topicRow(t) {
-  return `<div class="topic" data-topic="${esc(t.topic)}" data-stream="${esc(t.stream)}">
-    <p class="t">${esc(t.topic)}</p>
-    <div class="meta">${topicMeta(t)}</div>
-    <div class="last">${esc(t.last_who || '')}: ${esc(t.last)}</div>
-    ${t.item ? article(t.item).replace(/<div class="disc">[\s\S]*?<\/div>/, '') : ''}
-    ${topicActs(t)}</div>`;
-}
-
-function renderSearch(r) {
-  const L = $('#talklist');
-  $('#talkq_clear').hidden = false;
-  if (!r.topics.length) { L.innerHTML = `<div class="empty">nothing in #${esc(r.stream)} matches “${esc(r.query)}”</div>`; return; }
-  const n = r.topics.reduce((a, t) => a + t.messages.length, 0);
-  L.innerHTML = `<div class="day">${n} message${n > 1 ? 's' : ''} in ${r.topics.length} topic${r.topics.length > 1 ? 's' : ''}</div>` + r.topics.map(t => `<div class="topic" data-topic="${esc(t.topic)}" data-stream="${esc(t.stream)}">
-    <p class="t">${t.topic_html || esc(t.topic)}</p>
-    ${t.messages.map(m => `<div class="hit"><div class="who"><b>${esc(m.who)}</b> · ${ago(m.ts)} ago</div><div class="zc">${m.content}</div></div>`).join('')}
-    ${topicActs(t)}</div>`).join('');
-  restoreThreads();
+  const t = threads.get(talkOpen), s = topicOf(talkOpen); if (!t) return null;
+  const item = s && s.item;
+  return { key: talkOpen + (t.msgs ? '' : ' …'), kind: 'talk', after: '', end: !!t.msgs, head: `<p class="crumb">${esc(cap(t.stream))}</p>${head(esc(t.topic))}${item ? refCard(item) : ''}`,
+    rows: [`<div class="topic" data-topic="${esc(t.topic)}" data-stream="${esc(t.stream)}">${!t.msgs ? `<div class="empty">${esc(t.error || 'Reading the conversation…')}</div>` : `<div class="thread talk">${talkBox(t)}</div>`}</div>`],
+    dock: t.msgs && { key: talkOpen, hint: `Write to ${t.stream}, in “${cutText(t.topic, 40)}”` } };
 }
 async function searchTalk() {
-  const q = $('#talkq').value.trim(), stream = curStream();
-  if (!q) { talkSearch = null; renderTalk(); return; }
-  $('#talklist').innerHTML = '<div class="empty">asking Zulip…</div>';
-  try { talkSearch = await api('/api/zulip/search?' + new URLSearchParams({ stream, q })); renderTalk(); }
-  catch (e) { talkSearch = null; $('#talklist').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+  const q = $('#talkq').value.trim(); if (!q) return;
+  talkHits = null; openTopic('+hits');
+  const streams = talkKind === 'all' ? ((data.zulip || {}).streams || []).map(s => s.name) : [talkKind];
+  try {
+    const rs = await Promise.all(streams.map(stream => api('/api/zulip/search?' + new URLSearchParams({ stream, q }))));
+    if (talkOpen !== '+hits') return;
+    talkHits = { query: q, topics: rs.flatMap(r => r.topics).sort((a, b) => b.last_ts - a.last_ts) };
+  } catch (e) { toast(e.message, 5000); talkOpen = talkRows[0] || null; if (talkOpen) readTopic(talkOpen, true); }
+  if (view === 'talk') { markCurrent(); drawReader(); }
 }
-
 async function postTopic() {
-  const topic = $('#nt_topic').value.trim(), content = $('#nt_body').value, st = $('#nt_status'), stream = curStream();
+  const topic = $('#nt_topic').value.trim(), content = $('#nt_body').value, st = $('#nt_status'), stream = $('#nt_stream').value;
   if (!topic) { $('#nt_topic').focus(); return; }
   if (!content.trim()) { $('#nt_body').focus(); return; }
-  st.textContent = 'posting…'; $('#nt_send').disabled = true;
+  st.textContent = 'Posting…'; $('#nt_send').disabled = true;
   try {
     const r = await api('/api/zulip/post', { stream, topic, content });
-    $('#nt_topic').value = ''; $('#nt_body').value = ''; $('#newtopic').hidden = true; st.textContent = '';
-    talkTopics = {}; talkSearch = null; $('#talkq').value = '';
-    toast(`posted to #${r.stream} › ${r.topic}`, 4000);
-    await load();
+    $('#nt_topic').value = $('#nt_body').value = st.textContent = '';
+    toast(`Posted to ${r.stream}`);
+    await loadTalk(); if (view === 'talk' && talkOpen === '+new') openTopic(topicKey(r.stream, r.topic));
   } catch (e) { st.textContent = e.message; }
   $('#nt_send').disabled = false;
 }
 
-// when a thread you have open loses its "new", the row above it and the line under the item say so too
+/* something from the feed, inside a conversation or a note */
+function refCard(i) {
+  const sv = saved.has(i.id), by = i.kind === 'arxiv' ? (i.authors || []).slice(0, 3).map(untex).join(', ') + ((i.authors || []).length > 3 ? ' and others' : '') : writer(i), b = (a, label, icon, on) => `<button data-a="${a}"${on === undefined ? '' : ` aria-pressed="${on}"`} title="${label}" aria-label="${label}">${ic(icon || a)}</button>`;
+  const first = i.kind === 'yt' ? b('play', 'Play') : i.kind === 'album' || i.kind === 'playlist' ? b('playlist', 'Play all', 'play') : i.video ? b('playurl', 'Play', 'play') : `<a href="${esc(i.kind === 'arxiv' ? i.pdf || i.link : i.link)}" target="_blank" rel="noopener" title="${i.kind === 'arxiv' ? 'PDF' : 'Open it in your browser'}" aria-label="${i.kind === 'arxiv' ? 'PDF' : 'Open it in your browser'}">${ic('ext')}</a>`;
+  return `<article class="ref unfolded ${esc(i.kind)}" data-id="${esc(i.id)}" data-kind="${esc(i.kind)}"><span class="th${i.kind === 'album' || i.music ? ' sq' : ''}">${thumbOf(i)}</span><div><b><button data-a="visit" title="Read it in feedel">${esc(cutText(plainTitle(i), 120))}</button></b><small>${esc(by)}${i.dur != null ? ', ' + dur(i.dur) : ''}</small></div><div class="acts">${first}${b('save', 'Save', 'save', sv)}${b('copy', 'Copy link')}</div></article>`;
+}
+const findLink = url => { const yt = (url.match(/(?:[?&]v=|youtu\.be\/|shorts\/|live\/)([\w-]{11})/) || [])[1], bare = u => String(u || '').replace(/^https?:\/\/(www\.|m\.|mobile\.)?/, '').replace(/[?#].*$|\/$/g, ''), b = bare(url).replace(/^twitter\.com/, 'x.com').replace(/^(arxiv\.org)\/pdf/, '$1/abs').replace(/v\d+$/, '');
+  return [...data.items, ...(data.inbox || []), ...((data.recs && data.recs.cards) || []).map(c => c.item).filter(Boolean), ...Object.values(savedItems)].find(i => i.kind === 'yt' ? i.id === yt : !yt && (i.link || i.url) && (bare(i.link).replace(/v\d+$/, '') === b || (i.url && bare(i.url) === b))); };
+function linkCard(l) {  // a link somebody sent: the item itself when feedel holds it, or what is known of it
+  const url = /^https?:\/\//i.test(l.url || '') ? l.url : '', i = url && findLink(url); if (!url) return '';
+  if (i) return refCard(i);
+  const yt = (url.match(/(?:[?&]v=|youtu\.be\/|shorts\/)([\w-]{11})/) || [])[1], kind = l.kind || (yt ? 'yt' : /instagram\.com/.test(url) ? 'ig' : /arxiv\.org/.test(url) ? 'arxiv' : /\/\/(www\.)?(x|twitter)\.com/.test(url) ? 'tw' : 'rss');
+  const bare = url.replace(/^https?:\/\/(www\.)?/, ''), name = l.title || { ig: /\/p\//.test(url) ? 'A post on Instagram' : 'A reel on Instagram', tw: 'A post on X', yt: 'A video on YouTube', arxiv: 'A paper on arXiv' }[kind] || bare;
+  return `<div class="ref" data-kind="${esc(kind)}"><span class="th">${yt && !data.settings.hide_thumbnails ? `<img loading="lazy" src="/thumb/${yt}" alt="">` : ic(kind)}</span><div><b><a href="${esc(url)}" target="_blank" rel="noopener">${esc(cutText(name, 110))}</a></b><small>${esc(l.author || (l.title ? bare.split('/')[0] : name === bare ? '' : cutText(bare, 48)))}</small></div><div class="acts"><button data-a="msg-inbox" data-url="${esc(url)}" title="Put it in your inbox, where it can be read or played">${ic('inbox')}<span>To inbox</span></button></div></div>`;
+}
+function visit(id) {  // from a conversation to the thing it is about, with the way back
+  const c = { view, top: $('#scroll').scrollTop, reading: document.body.classList.contains('reading'), cur: null };
+  captureDrafts(); const i = findItem(id); if (!i) return;
+  view = 'feed'; location.hash = ''; ytResults = axResults = null; render();
+  if (entries.some(e => e.items.some(x => x.id === id))) goTo(id); else { const e = { id, kind: i.kind, items: [i], day: itemDay(i) }; entries.push(e); openEntry(id); entries.pop(); }
+  cameFrom = c; drawReader();
+}
+
+/* where you write, under a conversation: what you typed for each is kept while feedel is open */
+const drafts = new Map(); let dockKey = '';
+function growSay() { const t = $('#say'); t.style.height = 'auto'; t.style.height = Math.min(190, t.scrollHeight) + 'px'; t.style.overflowY = t.scrollHeight > 190 ? 'auto' : 'hidden'; }
+function drawDock(V) {
+  const d = V && V.dock; $('#dock').hidden = !d; if (!d) { dockKey = ''; return; }
+  $('#dockform').hidden = !!d.closed; $('#dock').classList.toggle('closed', !!d.closed); $('#docknote').innerHTML = d.closed || d.note || 'Enter sends it, Shift+Enter starts a new line'; $('#docknote').classList.toggle('hint', !d.closed && !d.note);
+  const t = $('#say'); t.placeholder = d.hint;
+  if (d.key !== dockKey) { dockKey = d.key; t.value = drafts.get(d.key) || ''; growSay(); }
+}
+async function sendDock() {
+  const key = dockKey, text = $('#say').value.trim(), b = $('#docksend'); if (!text || b.disabled) return;
+  b.disabled = true; b.textContent = 'Sending…';
+  try {
+    if (view === 'talk') { const t = threads.get(key); await api('/api/zulip/reply', { topic: t.topic, stream: t.stream, content: text }); t.quiet = false; said(key); t.msgs = await fetchThread(t); t.sum = ''; drawReader(); loadTalk(); }
+    else { const m = msgOf(key); await api('/api/messages/send', { text, reply_to: m.tab === 'claude' ? m.note.id : m.msgs[m.msgs.length - 1].id }); said(key); await loadMessages(); }
+    const s = $('#scroll'); if (dockKey === key) s.scrollTop = s.scrollHeight;
+  } catch (e) { toast(e.message, 7000); }
+  b.disabled = false; b.textContent = 'Send';
+}
+function said(key) { drafts.delete(key); if (dockKey === key) { $('#say').value = ''; growSay(); } }
+
+// when a thread you have open loses its "new", its row in talk and the line under the item say so too
 function bumpNew(stream, topic, n) {
   const fix = o => { if (o && o.topic === topic && (o.stream || stream) === stream) o.new = Math.max(0, (o.new || 0) - n); };
-  Object.values(talkTopics).forEach(t => (t.topics || []).forEach(fix));
+  ((talkAll || {}).topics || []).forEach(fix);
   Object.values((data && data.discussions) || {}).forEach(fix);
-  (talkTopics[stream] ? talkTopics[stream].topics : []).forEach(t => {
-    if (t.topic !== topic) return;
-    const row = document.querySelector(`.topic[data-stream="${CSS.escape(stream)}"][data-topic="${CSS.escape(topic)}"] > .meta`);
-    if (row) row.innerHTML = topicMeta(t);
-  });
+  if (view === 'talk' && talkAll) { drawTalkIndex(); markCurrent(); }
   document.querySelectorAll('article[data-id]').forEach(art => {
     const d = data && data.discussions && data.discussions[art.dataset.id];
     const el = d && d.topic === topic && (d.stream || stream) === stream && art.querySelector(':scope > div > .disc');
@@ -327,16 +387,17 @@ function emojiChar(r) {
   return known ? String.fromCodePoint(parseInt(known[1], 16)) : ':' + r.name + ':';
 }
 function editBox(text) {
-  return `<div class="edit"><textarea rows="3" data-edit>${esc(text)}</textarea><div class="row"><button class="solid" data-a="edit-save">save</button><button class="link" data-a="edit-cancel">cancel</button><span class="meta" data-edit-status></span></div></div>`;
+  return `<div class="edit"><textarea rows="3" data-edit>${esc(text)}</textarea><div class="row"><button class="solid" data-a="edit-save">Save</button><button class="link" data-a="edit-cancel">Cancel</button><span class="meta" data-edit-status></span></div></div>`;
 }
 function msgHtml(m, edit) {
   const reacts = (m.reactions || []).map(r => `<button data-a="react" data-emoji="${esc(r.name)}" data-code="${esc(r.code || '')}" data-type="${esc(r.type || '')}" class="${r.mine ? 'mine' : ''}" title=":${esc(r.name)}:${r.mine ? ' — you; click to take it back' : ''}">${emojiChar(r)} ${r.count}</button>`).join('');
   const editing = edit && edit.mid === m.id;
-  return `<div class="msg" data-mid="${m.id}"><div class="who"><b>${esc(m.who)}</b> · ${ago(m.ts)} ago${m.edited ? ' <span class="edited">· edited</span>' : ''}${m.fresh ? ' <span class="new">· new</span>' : ''}${m.mine && !editing ? '<button data-a="edit">edit</button>' : ''}</div>
+  return `<div class="msg${m.same ? ' same' : ''}" data-mid="${m.id}">${m.same ? '<span></span>' : face(m.who)}<div>${m.same ? '' : `<p class="who"><b>${esc(m.who)}</b>${agoS(m.ts)} ago</p>`}
     ${editing ? editBox(edit.text) : `<div class="zc">${m.content}</div>`}
-    <div class="reacts">${reacts}<button class="add" data-a="react-pick" title="react">+</button></div></div>`;
+    <div class="reacts">${reacts}${m.edited ? '<span class="edited">edited</span>' : ''}<button class="add" data-a="react-pick" title="React" aria-label="React">${ic('plus')}</button>${m.mine && !editing ? '<button class="add" data-a="edit">Edit</button>' : ''}</div></div></div>`;
 }
 function renderThread(box, t, draft = '') {
+  if (box.classList.contains('talk')) { box.innerHTML = talkBox(t); return; }
   box.dataset.topic = t.topic; box.dataset.stream = t.stream;
   box.innerHTML = `<div class="row thhead"><span class="meta">#${esc(t.stream)} › ${esc(t.topic)}</span><span class="grow"></span><button class="link" data-a="thread-refresh">refresh</button><button class="link" data-a="thread-close">close</button></div>`
     + (t.msgs === null ? '<div class="meta">loading…</div>' : t.msgs.length ? t.msgs.map(m => msgHtml(m, t.edit)).join('') : '<div class="meta">no messages yet</div>')
@@ -359,6 +420,7 @@ async function fetchThread(t) {
 }
 function markRead(t, msgs) {
   // Zulip's own read flag, so its apps and feedel agree on what you have seen; the row's "n new" follows
+  if (t.quiet) return;  // shown without being asked for: still unread
   const ids = msgs.filter(m => m.read === false).map(m => m.id);
   if (!ids.length) return;
   msgs.forEach(m => { if (ids.includes(m.id)) m.read = true; });
@@ -377,7 +439,7 @@ async function openThread(host, topic, stream) {
 function closeThread(host) { threads.delete(hostKey(host)); threadBox(host)?.remove(); discLabel(host, false); }
 async function refreshThread(host, keepDraft = true) {
   const key = hostKey(host), t = threads.get(key); if (!t) return;
-  const box = threadBox(host), draft = keepDraft && box ? box.querySelector('[data-reply]')?.value || '' : '';
+  const box = threadBox(host), draft = keepDraft && box && !box.classList.contains('talk') ? box.querySelector('[data-reply]')?.value || '' : '';
   try { t.msgs = await fetchThread(t); mountThread(host, t, draft); }
   catch (e) { toast(e.message); }
 }
@@ -440,7 +502,7 @@ async function sendReply(box) {
     ta.value = '';
     await refreshThread(host, false);  // the thread stays open and simply gains the message
     const b = threadBox(host); if (b) b.querySelector('[data-reply-status]').textContent = 'posted';
-    talkTopics = {};  // the topic list and the "who talks about this" lines catch up on the next render
+    talkChanged();  // the topic list catches up
   } catch (e) { st.textContent = e.message; }
 }
 
@@ -471,7 +533,7 @@ async function saveEdit(btn) {
   const msgEl = btn.closest('.msg'), host = btn.closest('article, .topic'), t = threads.get(hostKey(host)), st = msgEl.querySelector('[data-edit-status]');
   if (!t) return;
   st.textContent = 'saving…';
-  try { await api('/api/zulip/edit', { id: +msgEl.dataset.mid, content: msgEl.querySelector('[data-edit]').value, stream: t.stream }); t.edit = null; talkTopics = {}; await refreshThread(host); }
+  try { await api('/api/zulip/edit', { id: +msgEl.dataset.mid, content: msgEl.querySelector('[data-edit]').value, stream: t.stream }); t.edit = null; await refreshThread(host); talkChanged(); }
   catch (e) { st.textContent = e.message; }
 }
 function cancelEdit(btn) {
@@ -489,6 +551,7 @@ const ICON = {
   feed: '<path d="M5 6h14M5 12h9M5 18h4"/>', talk: '<path d="M4 5h11v8H9l-3 3v-3H4zM18 9h2v8h-2v3l-3-3h-4"/>', library: '<path d="M6.500 4h11v16L12 15.800 6.500 20z"/>', following: '<circle cx="12" cy="12" r="7.500"/><circle cx="12" cy="12" r="2.500"/>', friends: '<circle cx="9" cy="9" r="3.500"/><path d="M3 19c.5-3.500 3-5 6-5s5.500 1.500 6 5M15.500 5.800a3.500 3.500 0 0 1 0 6.400M17.500 14.500c2 .6 3.200 2 3.500 4.500"/>', messages: '<path d="M4 6h16v12H4zM4 7l8 6 8-6"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M12 4v3M12 17v3M4 12h3M17 12h3M6.300 6.300l2.100 2.100M15.600 15.600l2.100 2.100M17.700 6.300l-2.100 2.100M8.400 15.600l-2.100 2.100"/>', auto: '<circle cx="12" cy="12" r="7.500"/><path d="M12 4.500a7.500 7.500 0 0 1 0 15z" fill="currentColor"/>', light: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2.500M12 18.500V21M3 12h2.500M18.500 12H21M5.600 5.600l1.800 1.800M16.600 16.600l1.800 1.800M18.400 5.600l-1.800 1.800M7.400 16.600l-1.800 1.800"/>', dark: '<path d="M19 14.500A7.500 7.500 0 0 1 9.500 5a7.500 7.500 0 1 0 9.500 9.500z"/>',
   tw: '<path d="M5 5h14v10H11l-4 4v-4H5z"/>', arxiv: '<path d="M5 19L12 5l7 14M8 13.500h8"/>', album: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/>', ig: '<rect x="7" y="4" width="10" height="16" rx="2.500"/><path d="M10.800 9.800v4.400l3.400-2.200z" fill="currentColor"/>',
+  archive: '<path d="M4 5h16v4H4zM5.500 9v10h13V9M10 13h4"/>', inbox: '<path d="M4 13v6h16v-6h-5a3 3 0 0 1-6 0zM12 4v6M9 7.500l3 3 3-3"/>',
   pen: '<path d="M5 19l1-4L16 5l3 3L9 18z"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>', mute: '<path d="M4 9.500h3.500L12 5.500v13l-4.500-4H4zM16 9.500l5 5M21 9.500l-5 5"/>',
   yt: '<rect x="3.500" y="6" width="17" height="12" rx="3"/><path d="M10.500 9.500v5l4-2.500z" fill="currentColor"/>', rss: '<path d="M6 4h12v16H6zM9 8h6M9 12h6M9 16h3"/>',
 };
@@ -595,7 +658,7 @@ function paintIndex(at, h) {  // drawn anew only when something in it changed, a
   if (sig !== indexSig[at]) { const y = X.scrollTop; X.innerHTML = h; X.scrollTop = y; indexSig[at] = sig; }
 }
 function markCurrent(scroll) {
-  const [pane, attr, here] = view === 'library' ? ['#libindex', 'kept', libOpen] : view === 'following' ? ['#subindex', 'src', subOpen] : ['#index', 'e', !ytResults && !axResults ? curEntry : null];
+  const [pane, attr, here] = view === 'talk' ? ['#talkindex', 'topickey', talkOpen] : view === 'messages' ? ['#msgindex', 'msg', msgOpen] : view === 'library' ? ['#libindex', 'kept', libOpen] : view === 'following' ? ['#subindex', 'src', subOpen] : ['#index', 'e', !ytResults && !axResults ? curEntry : null];
   document.querySelectorAll(pane + ' .it').forEach(x => { const on = x.dataset[attr] === here; x.classList.toggle('cur', on); if (on) { x.setAttribute('aria-current', 'true'); if (scroll) x.scrollIntoView({ block: 'nearest' }); } else x.removeAttribute('aria-current'); });
 }
 
@@ -604,10 +667,12 @@ const actBtn = (a, label, icon, on) => `<button data-a="${a}"${on === undefined 
 function readActs() {
   if (view === 'library') return savedItems[libOpen] ? itemActs(savedItems[libOpen]) : '';
   if (view === 'following') return subActs();
+  if (view === 'talk') { const t = threads.get(talkOpen); return t ? `<a class="plain" href="${zulipTopicUrl(t.topic, t.stream)}" target="_blank" rel="noopener" title="Open it in Zulip">${ic('ext')}<span>In Zulip</span></a>` : ''; }
+  if (view === 'messages') return msgActs();
   if (ytResults || axResults) return `<button data-a="${ytResults ? 'yt-clear' : 'ax-clear'}">${ic('left')}<span>Back to your feed</span></button>`;
-  const e = openE; if (!e) return '';
-  if (e.sheet) return e.day ? (unseen(shownItems()) ? actBtn('allseen', 'Mark all seen', 'seen') : '') + `<button id="compact" aria-pressed="${document.body.classList.contains('compact')}" title="Titles and a couple of lines; x opens the current one">${ic('lines')}<span>Compact</span></button>` : '';
-  return itemActs(e.items[0]);
+  const e = openE; if (!e) return ''; const back = backAct();
+  if (e.sheet) return back + (e.day ? (unseen(shownItems()) ? actBtn('allseen', 'Mark all seen', 'seen') : '') + `<button id="compact" aria-pressed="${document.body.classList.contains('compact')}" title="Titles and a couple of lines; x opens the current one">${ic('lines')}<span>Compact</span></button>` : '');
+  return back + itemActs(e.items[0]);
 }
 function itemActs(i) {  // what can be done with the one item the reader holds
   const sv = saved.has(i.id), sn = seen.has(i.id), list = i.kind === 'album' || i.kind === 'playlist', out = (href, label) => `<a href="${esc(href)}" target="_blank" rel="noopener" title="Open it in your browser">${ic('ext')}<span>${label}</span></a>`;
@@ -654,6 +719,8 @@ function recArticle(c) {
 function readView() {  // {kind, head, rows, one, papers, after, key…}: what the reader holds now
   if (view === 'library') return libView();
   if (view === 'following') return subView();
+  if (view === 'talk') return talkView();
+  if (view === 'messages') return msgView();
   const e = openE, head = (t, s) => `<h1>${t}</h1><p class="sub">${s}</p>`;
   if (axResults) return { key: 'ax', kind: 'arxiv', papers: true, head: head(plural(axResults.length, 'result'), 'From all of arXiv, not only what you follow'), rows: axResults.length ? axResults.map(article) : ['<div class="empty">arXiv found nothing for that.</div>'], after: '' };
   if (ytResults) return { key: 'yt', kind: 'yt', pile: true, head: head(esc(cap(ytResults.what)), `From YouTube, for “${esc(feedQuery)}”. <button class="link" data-a="yt-search" data-what="${ytResults.what === 'videos' ? 'playlists' : 'videos'}">Look for ${ytResults.what === 'videos' ? 'playlists' : 'videos'}</button>`), rows: ytResults.length ? ytResults.map(article) : ['<div class="empty">YouTube found nothing for that.</div>'], after: '' };
@@ -663,7 +730,7 @@ function readView() {  // {kind, head, rows, one, papers, after, key…}: what t
   const after = (also.length ? `<section class="also"><h2>${writer(i) === i.author ? 'More from ' + esc(i.author) : 'More from this site'}</h2>${also.map(m => `<button data-goto="${esc(m.id)}"><b>${esc(cutText(calm(m.title), 90))}</b><span>${agoS(m.ts)}</span></button>`).join('')}</section>` : '')
     + (next ? `<button class="go" data-step="1"><small>Next</small><b>${esc(entryLabel(next))}</b>${ic('right')}</button>` : '');
   const V = { key: e.id, kind: e.kind, after, pile: e.sheet, one: !e.sheet };
-  if (!e.sheet) return { ...V, head: '', rows: [readArticle(i)] };
+  if (!e.sheet) { const lone = i.kind !== 'yt' && i.kind !== 'rss'; return { ...V, lone, head: '', rows: [lone ? loneArticle(i) : readArticle(i)] }; }
   if (e.kind === 'inbox') return { ...V, head: head('Inbox', 'Links you pasted, copied or were sent.'), rows: e.items.map(x => article(x).replace('</article>', inboxRow(x) + '</article>')) };
   if (e.kind === 'recs') return { ...V, head: head('From your friends', 'What they recommended, and why.'), rows: e.cards.map(recArticle) };
   if (e.kind === 'tw') return { ...V, head: head(entryLabel(e), esc(cap(listingLabel(e.day)))), rows: e.items.map(article) };
@@ -685,9 +752,10 @@ function drawReader() {
   if (V) V.key = view + ' ' + V.key;
   $('#ract').innerHTML = readActs();
   document.querySelectorAll('.rtools [data-step]').forEach(b => { b.hidden = !!V && V.key.includes(' +'); });
-  drawMine(V, !!V && V.key === readKey);
+  drawMine(V, !!V && V.key === readKey); drawDock(V);
+  $('#newtopic').hidden = !(V && V.topic); $('#writeto').hidden = !(V && V.writing);
   $('#musicform').hidden = !(V && V.music); $('#adding').hidden = !(V && V.adding);
-  if (!V) { readSig = readKey = ''; R.dataset.kind = ''; $('#papers').hidden = true; $('#head').innerHTML = $('#after').innerHTML = ''; $('#sheet').className = 'sheet nothing'; L.innerHTML = view === 'library' ? (keptItems().length ? '' : '<b>Nothing kept yet.</b><p>What you save stays here, with your note, after it has left the feed.</p>') : view === 'following' ? '<b>Pick someone.</b><p>Their latest, and why you follow them.</p>' : data.last_refresh && !feedQuery && !tagFilter && Object.values(data.counts).some(Boolean) ? '<b>That’s all of it.</b><p>Nothing else shows up until you refresh.</p>' : ''; return; }
+  if (!V) { readSig = readKey = ''; R.dataset.kind = ''; $('#papers').hidden = true; $('#head').innerHTML = $('#after').innerHTML = ''; $('#sheet').className = 'sheet nothing'; L.innerHTML = view === 'library' ? (keptItems().length ? '' : '<b>Nothing kept yet.</b><p>What you save stays here, with your note, after it has left the feed.</p>') : view === 'following' ? '<b>Pick someone.</b><p>Their latest, and why you follow them.</p>' : view !== 'feed' ? '' : data.last_refresh && !feedQuery && !tagFilter && Object.values(data.counts).some(Boolean) ? '<b>That’s all of it.</b><p>Nothing else shows up until you refresh.</p>' : ''; return; }
   $('#papers').hidden = !V.papers; $('#ax_clear').hidden = !axResults;
   document.querySelectorAll('#windows button').forEach(b => b.setAttribute('aria-pressed', !axResults && +b.dataset.w === paperWindow));
   document.querySelectorAll('#ptypes button').forEach(b => b.setAttribute('aria-pressed', !!paperTypes[b.dataset.pt]));
@@ -695,9 +763,10 @@ function drawReader() {
   const same = V.key === readKey, sig = ageless([V.head, ...V.rows, V.after].join('\n'));
   if (same && sig === readSig) return;
   if (same && [...L.querySelectorAll('.share textarea')].some(t => t.value.trim())) return;  // a note half written: the list can wait
-  if (same && L.contains(document.activeElement) && document.activeElement.closest('.fields')) return;  // so can the one you are editing
+  if (same && L.contains(document.activeElement) && document.activeElement.closest('.fields, .edit')) return;  // so can the one you are editing
   let hold = null;
   if (same && S.scrollTop > 0) { const top = S.getBoundingClientRect().top, a = [...L.querySelectorAll('article[data-id]')].find(x => x.getBoundingClientRect().bottom > top); if (a) hold = { id: a.dataset.id, y: a.getBoundingClientRect().top }; }
+  const low = same && V.end && S.scrollTop + S.clientHeight >= S.scrollHeight - 40, was = S.scrollTop;  // at the end of a conversation: stay there as it grows
   readSig = sig; readKey = V.key; drawing++;
   R.dataset.kind = V.kind; $('#sheet').className = `sheet ${V.kind} ${V.one && !V.lone ? 'single' : 'pile'}${V.lone ? ' alone' : ''}${V.tiles ? ' tiles' : ''}`;
   $('#head').innerHTML = V.head; $('#after').innerHTML = V.after; $('#after').className = V.kind === 'yt' && V.one ? 'narrow' : '';
@@ -705,7 +774,8 @@ function drawReader() {
   L.innerHTML = V.rows.slice(0, n).join('');
   const done = () => { typeset(L); restoreThreads(); restoreInspire(); restoreCur(); fillInspire(); };
   done();
-  if (!same) S.scrollTop = 0;
+  if (V.end) { const line = !same && L.querySelector('.newline'); S.scrollTop = low ? S.scrollHeight : same ? was : line ? line.getBoundingClientRect().top - S.getBoundingClientRect().top + S.scrollTop - 90 : S.scrollHeight; }
+  else if (!same) S.scrollTop = 0;
   else if (hold) { const a = L.querySelector(`article[data-id="${CSS.escape(hold.id)}"]`); if (a) S.scrollTop += a.getBoundingClientRect().top - hold.y; }
   const next = () => {
     if (mineNow !== drawing || !onDesk()) return;  // drawn anew since, or gone elsewhere
@@ -731,7 +801,7 @@ function openEntry(id, { first, to, still } = {}) {
   const e = entries.find(x => x.id === id); if (!e) return;
   captureDrafts();
   ytResults = null; if (axResults) { axResults = null; openAxForm(false); }
-  if (e.id !== curEntry) wide.clear();
+  if (e.id !== curEntry) { wide.clear(); cameFrom = null; }
   openE = e; curEntry = e.id; curId = e.sheet ? null : e.id; curIndex = -1;
   markCurrent(true); drawReader();
   if (to || (first && e.sheet)) setCur(to ? shownArticles().find(a => a.dataset.id === to) || null : shownArticles()[0]);
@@ -744,11 +814,10 @@ function stepEntry(d) {
 }
 function step(d) {  // along whichever list is to the left
   if (view === 'feed') { stepEntry(d); return; }
-  const lib = view === 'library', l = lib ? libRows.map(i => i.id) : subRows, now = lib ? libOpen : subOpen;
+  const [l, now, open] = { library: [libRows.map(i => i.id), libOpen, openKept], following: [subRows, subOpen, k => openSource(...splitKey(k), true)], talk: [talkRows, talkOpen, openTopic], messages: [msgRows, msgOpen, openMsg] }[view];
   if (!l.length || (now || '').startsWith('+')) return;
   const n = l.indexOf(now), to = l[n < 0 ? 0 : Math.max(0, Math.min(l.length - 1, n + d))];
-  if (to === now) return;
-  if (lib) openKept(to); else openSource(...splitKey(to), true);
+  if (to !== now) open(to);
 }
 function goTo(id) { const e = entries.find(x => x.items.some(i => i.id === id)); if (e) openEntry(e.id, { to: e.sheet ? id : null }); else { const i = findItem(id); if (!i) return; entries.push({ id, kind: i.kind, items: [i], day: itemDay(i) }); openEntry(id); entries.pop(); } }
 function openAxForm(on) { $('#axsearch').hidden = !on; $('#ax_open').setAttribute('aria-expanded', on); }
@@ -931,7 +1000,7 @@ async function setMark(id, field, on) {
 /* ------------------------------------------------------------ share to Zulip */
 
 function itemLink(i) { return i.kind === 'yt' ? 'https://www.youtube.com/watch?v=' + i.id : (i.link || i.id); }
-function findItem(id) { return data.items.find(i => i.id === id) || (axResults || []).find(i => i.id === id) || (ytResults || []).find(i => i.id === id) || (musicResults || []).find(i => i.id === id) || (data.inbox || []).find(i => i.id === id) || ((data.recs && data.recs.cards) || []).map(c => c.item).find(i => i.id === id) || savedItems[id]; }
+function findItem(id) { return data.items.find(i => i.id === id) || (axResults || []).find(i => i.id === id) || (ytResults || []).find(i => i.id === id) || (musicResults || []).find(i => i.id === id) || (data.inbox || []).find(i => i.id === id) || ((data.recs && data.recs.cards) || []).map(c => c.item).find(i => i.id === id) || savedItems[id] || (((talkAll || {}).topics || []).find(t => t.item && t.item.id === id) || {}).item; }
 function snapshot(item) { return Object.fromEntries(Object.entries(item).filter(([k]) => SNAP_KEYS.includes(k))); }
 
 function openShare(art) {
@@ -969,7 +1038,7 @@ async function sendShare(art, recommend = false) {
   st.textContent = 'posting…';
   try {
     const r = await api('/api/share', { item: snapshot(it), note, topic, stream, recommend, to });
-    box.remove(); toast(recommend ? `recommended to ${to.length ? to.join(', ') : 'everyone'} in #${r.stream}` : `shared to #${r.stream} › ${r.topic}`, 4000);
+    box.remove(); toast(recommend ? `recommended to ${to.length ? to.join(', ') : 'everyone'} in #${r.stream}` : `shared to #${r.stream} › ${r.topic}`, 4000); talkChanged();
   } catch (e) { st.textContent = e.message; }
 }
 
@@ -1132,7 +1201,7 @@ function setCur(art) {
   if (art) { art.classList.add('cur'); art.scrollIntoView({ block: 'nearest' }); }
 }
 function moveCur(d) {
-  if (oneOpen()) { step(d); return; }
+  if (oneOpen() || view === 'talk' || view === 'messages') { step(d); return; }
   const arts = shownArticles(); if (!arts.length) { if (view === 'feed') stepEntry(d); return; }
   let n = arts.findIndex(a => a.dataset.id === curId);
   if (n < 0) n = curIndex >= 0 ? Math.min(curIndex, arts.length - 1) - (d > 0 ? 1 : 0) : (d > 0 ? -1 : arts.length);  // the item went away (marked seen and hidden): carry on from its place
@@ -1144,7 +1213,7 @@ function restoreCur() {  // after a re-render: the same item, or the one now at 
   const art = curArticle();
   if (art && !oneOpen()) art.classList.add('cur');
 }
-function searchField() { return view === 'feed' ? $('#feedsearch') : view === 'library' ? $('#libsearch') : view === 'talk' ? $('#talkq') : view === 'following' ? $('#subfilter') : null; }
+function searchField() { return view === 'feed' ? $('#feedsearch') : view === 'library' ? $('#libsearch') : view === 'talk' ? $('#talkq') : view === 'messages' ? $('#msgq') : view === 'following' ? $('#subfilter') : null; }
 function toggleHelp(on) { const h = $('#help'); h.hidden = on === undefined ? !h.hidden : !on; }
 
 /* ------------------------------------------------------------ arXiv search */
@@ -1423,8 +1492,9 @@ function goBack() {
 const openSub = () => (src && subKey(src.sub) === subOpen && src.sub) || (subs || []).find(s => subKey(s) === subOpen) || null;
 const followed = s => !!(subs || []).find(x => x.kind === s.kind && x.id === s.id);
 const sourceLink = s => s.kind === 'yt' ? 'https://www.youtube.com/channel/' + s.id : s.kind === 'tw' ? 'https://x.com/' + s.id : s.kind === 'rss' ? (/^https?:/.test(s.site || '') ? s.site : s.id) : s.qtype === 'category' ? 'https://arxiv.org/list/' + s.id + '/new' : '';
+const backAct = () => cameFrom ? `<button class="plain" data-a="goback">${ic('left')}<span>${{ feed: 'Back to your feed', library: 'Back to your library', talk: 'Back to the conversation', messages: 'Back to your messages' }[cameFrom.view] || 'Back'}</span></button>` : '';
 function subActs() {
-  const back = cameFrom ? `<button class="plain" data-a="goback">${ic('left')}<span>${{ feed: 'Back to your feed', library: 'Back to your library' }[cameFrom.view] || 'Back'}</span></button>` : '', s = openSub();
+  const back = backAct(), s = openSub();
   if (!s || subOpen[0] === '+') return back;
   const link = sourceLink(s), ext = link ? `<a class="plain" href="${esc(link)}" target="_blank" rel="noopener" title="Open it in your browser">${ic('ext')}<span>${s.kind === 'rss' ? 'The site' : SITE[s.kind]}</span></a>` : '';
   if (!followed(s)) return back + (src ? `<button class="main" data-a="src-follow">${ic('plus')}<span>Follow</span></button>` : '') + ext;
@@ -1648,13 +1718,14 @@ async function importFiles(files) {
 
 /* ------------------------------------------------------------ messages (notes from Claude, direct messages from friends) */
 
-let msgData = null, msgArchived = false, msgPeople = null;
-let msgTab = 'claude'; try { msgTab = localStorage.getItem('msgtab') || 'claude'; } catch (e) { /* ignore */ }
-const convOpen = new Set(); try { JSON.parse(localStorage.getItem('convopen') || '[]').forEach(k => convOpen.add(k)); } catch (e) { /* ignore */ }
-function saveConvOpen() { try { localStorage.setItem('convopen', JSON.stringify([...convOpen])); } catch (e) { /* ignore */ } }
+// To the left every note and every conversation, the latest first; to the right a note to read or an exchange to answer.
+let msgData = null, msgAll = [], msgOld = false, msgKind = 'all', msgOpen = null, msgRows = [], msgFresh = new Set(), msgWhole = false;
+let msgPeople = null, msgPoll = null, msgBusy = false, msgTo = '';
+const MSG_TAB = { claude: 'Claude', zulip: 'Zulip', ig: 'Instagram' };
 // where a message belongs: Claude's notes and your answers to them, Zulip direct messages, Instagram direct messages
 function msgTabOf(m) {
   if (m.channel === 'ig' || (m.meta && m.meta.ig)) return 'ig';
+  if (m.channel === 'me' && m.meta && (m.meta.to || []).every(p => p.name === 'Claude' && !p.email)) return 'claude';
   if (m.channel === 'zulip' || (m.channel === 'me' && (m.meta && m.meta.to || []).length)) return 'zulip';
   return 'claude';
 }
@@ -1671,28 +1742,6 @@ function convWho(m) {
   return m.channel === 'zulip' ? (m.sender || 'a friend') : ((m.meta && m.meta.to || []).map(p => p.name || p.email).filter(Boolean).join(', ') || 'a friend');
 }
 function msgText(m) { return ((m.meta && m.meta.html) ? (m.body || '').replace(/<[^>]+>/g, ' ') : (m.body || '')).replace(/&[a-z#0-9]+;/g, s => ({ '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#x27;': "'", '&#39;': "'" }[s] || s)).replace(/\s+/g, ' ').trim(); }
-function bubble(m) {
-  const mine = m.channel === 'me';
-  const body = (m.meta && m.meta.html) ? `<div class="mbody html">${m.body}</div>` : `<div class="mbody">${md(m.body)}</div>`;
-  const links = (m.links || []).length ? `<div class="mlinks">${m.links.map(l => `<span class="mlink"><a href="${esc(l.url)}" target="_blank" rel="noopener">${l.kind ? `<span class="k">${esc(l.kind)}</span> ` : ''}${esc(l.title || l.url.replace(/^https?:\/\//, '').slice(0, 60))}</a><button data-a="msg-inbox" data-url="${esc(l.url)}" title="put it in your inbox, where it can be played">→ inbox</button></span>`).join('')}</div>` : '';
-  return `<div class="bubble${mine ? ' me' : ' them'}${m.read || mine ? '' : ' unread'}" data-mid="${m.id}">${body}${links}<div class="when" title="${new Date(m.ts * 1000).toLocaleString()}">${ago(m.ts)} ago</div></div>`;
-}
-// one card per conversation: closed, the last line; open, the whole exchange with a reply box at the bottom
-function convCard(c) {
-  const open = convOpen.has(c.key), last = c.msgs[c.msgs.length - 1];
-  const unread = c.msgs.filter(m => !m.read && m.channel !== 'me');
-  const kind = c.tab === 'ig' ? 'instagram' : 'zulip';
-  const preview = (last.channel === 'me' ? 'you: ' : '') + msgText(last).slice(0, 160);
-  const head = `<div class="chead" data-a="conv-toggle"><span class="avatar">${esc((c.who || '?').replace(/^@/, '').slice(0, 1).toUpperCase())}</span>
-    <span class="cwho"><b>${esc(c.who)}</b><span class="meta"> · ${kind}${c.msgs.length > 1 ? ` · ${c.msgs.length} messages` : ''}</span></span>
-    ${unread.length ? `<span class="cnt">${unread.length}</span>` : ''}<span class="grow"></span><span class="meta">${ago(last.ts)} ago</span><span class="chev">${open ? '▾' : '▸'}</span></div>`;
-  if (!open) return `<div class="conv${unread.length ? ' unread' : ''}" data-conv="${esc(c.key)}">${head}<div class="cpreview">${esc(preview)}</div></div>`;
-  const who = c.tab === 'ig' ? `a direct message to ${esc(c.who)} on Instagram (Meta allows it within 24 h of their last message)` : `a direct message to ${esc(c.who)} on Zulip`;
-  return `<div class="conv open${unread.length ? ' unread' : ''}" data-conv="${esc(c.key)}" data-last="${last.id}">${head}
-    <div class="cbody">${c.msgs.map(bubble).join('')}</div>
-    <div class="creply"><textarea rows="2" placeholder="${who}"></textarea><div class="row"><button class="solid" data-a="conv-send">send</button><span class="grow"></span>
-      ${unread.length ? '<button class="link" data-a="conv-read">mark read</button>' : ''}<button class="link faint" data-a="conv-archive">${c.msgs.every(m => m.archived) ? 'unarchive' : 'archive'} conversation</button></div></div></div>`;
-}
 function conversations(msgs, tab) {
   const by = {};
   igConvOf = {};
@@ -1702,18 +1751,6 @@ function conversations(msgs, tab) {
   for (const c of out) { c.msgs.sort((a, b) => a.ts - b.ts || a.id - b.id); const them = c.msgs.find(m => m.channel !== 'me'); c.who = convWho(them || c.msgs[0]); }
   return out.sort((a, b) => b.msgs[b.msgs.length - 1].ts - a.msgs[a.msgs.length - 1].ts);
 }
-function showMsgTab(name) {
-  msgTab = name; try { localStorage.setItem('msgtab', name); } catch (e) { /* ignore */ }
-  document.querySelectorAll('.mtabs button').forEach(x => x.classList.toggle('on', x.dataset.mt === name));
-  if (msgData) paintMessages();
-}
-const msgFolded = new Set(); try { JSON.parse(localStorage.getItem('msgfold') || '[]').forEach(i => msgFolded.add(i)); } catch (e) { /* ignore */ }
-function saveFold() { try { localStorage.setItem('msgfold', JSON.stringify([...msgFolded])); } catch (e) { /* ignore */ } }
-function foldMsg(card, on) {
-  const id = +card.dataset.mid; if (on) msgFolded.add(id); else msgFolded.delete(id); saveFold();
-  card.classList.toggle('folded', on); const c = card.querySelector(':scope > .who .chev'); if (c) c.textContent = on ? '▸' : '▾';
-}
-
 // a small Markdown renderer for Claude's notes: headings, emphasis, code, links, lists, task lists, quotes, paragraphs
 function md(src) {
   const lines = String(src || '').replace(/\r/g, '').split('\n');
@@ -1750,68 +1787,145 @@ function md(src) {
   return out.join('');
 }
 
-function msgFrom(m) {
-  if (m.channel === 'claude') return '<span class="from claude">✦ Claude</span>';
-  if (m.channel === 'ig') return `<span class="from">${esc(m.sender || 'an Instagram account')}</span> <span class="meta">· instagram</span>`;
-  if (m.channel === 'me') { const to = (m.meta && m.meta.to || []).map(p => p.name || p.email).filter(Boolean).join(', '); return `<span class="from">you${to ? ' → ' + esc(to) : ''}</span>`; }
-  return `<span class="from">${esc(m.sender || 'a friend')}</span>`;
+const msgOf = id => msgAll.find(x => x.id === id);
+const lastTs = x => x.tab === 'claude' ? x.note.ts : x.msgs[x.msgs.length - 1].ts;
+const unreadIn = x => x.msgs.filter(m => !m.read && m.channel !== 'me');
+const todoIn = m => (String(m.body || '').match(/^\s*[-*+]\s+\[ \]/gm) || []).length;
+function buildMessages() {  // [{id, tab, note, msgs}] for a note with what was answered under it, [{id, tab, who, msgs}] for an exchange
+  const all = msgData.messages, notes = all.filter(m => msgTabOf(m) === 'claude'), byId = new Map(notes.map(m => [m.id, m]));
+  const root = m => { let r = m, n = 0; while (r.reply_to && byId.has(r.reply_to) && n++ < 50) r = byId.get(r.reply_to); return r; };
+  const out = new Map();
+  for (const m of [...notes].sort((a, b) => a.ts - b.ts || a.id - b.id)) { const r = root(m), k = 'note:' + r.id; if (!out.has(k)) out.set(k, { id: k, tab: 'claude', note: r, msgs: [] }); out.get(k).msgs.push(m); }
+  msgAll = [...out.values(), ...['zulip', 'ig'].flatMap(tab => conversations(all.filter(m => msgTabOf(m) === tab), tab).map(c => ({ ...c, id: c.key })))].sort((a, b) => lastTs(b) - lastTs(a));
+  for (const x of msgAll) x.gone = x.msgs.every(m => m.archived);
 }
-
-function msgCard(m) {
-  const body = (m.meta && m.meta.html) ? `<div class="mbody html">${m.body}</div>` : `<div class="mbody">${md(m.body)}</div>`;
-  const links = (m.links || []).length ? `<div class="mlinks">${m.links.map(l => `<span class="mlink"><a href="${esc(l.url)}" target="_blank" rel="noopener">${l.kind ? `<span class="k">${esc(l.kind)}</span> ` : ''}${esc(l.title || l.url.replace(/^https?:\/\//, '').slice(0, 60))}</a><button data-a="msg-inbox" data-url="${esc(l.url)}" title="put it in your inbox, where it can be played">→ inbox</button></span>`).join('')}</div>` : '';
-  const canReply = m.channel !== 'me';
-  const acts = `<div class="acts">${canReply ? '<button data-a="msg-reply">reply</button>' : ''}${m.channel !== 'me' ? `<button data-a="msg-read">${m.read ? 'mark unread' : 'mark read'}</button>` : ''}<button data-a="msg-archive" class="faint">${m.archived ? 'unarchive' : 'archive'}</button></div>`;
-  const folded = msgFolded.has(m.id);
-  const preview = (m.meta && m.meta.html) ? (m.body || '').replace(/<[^>]+>/g, ' ') : (m.body || '');
-  return `<div class="msgcard${m.read || m.channel === 'me' ? '' : ' unread'}${m.channel === 'me' ? ' mine' : ''}${folded ? ' folded' : ''}" data-mid="${m.id}">
-    <div class="who" data-a="msg-fold" title="fold / unfold"><span class="chev">${folded ? '▸' : '▾'}</span>${msgFrom(m)}${m.title ? ` <b class="mtitle">${esc(m.title)}</b>` : ''}<span class="grow"></span><span class="meta">${ago(m.ts)} ago</span></div>
-    <div class="mpreview">${esc(preview.replace(/\s+/g, ' ').trim().slice(0, 140))}</div>
-    <div class="mfold">${body}${links}${acts}</div></div>`;
+const noteTitle = m => m.title || (m.channel === 'me' ? 'Your note to Claude' : 'A note');
+const noteText = m => String(m.body || '').replace(/^\s*[-*+]\s+\[[xX]\].*$/gm, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*#`>_]|\$/g, '').replace(/\s+/g, ' ').trim();
+function msgRow(x) {
+  const n = unreadIn(x).length, last = x.msgs[x.msgs.length - 1], when = agoS(lastTs(x));
+  if (x.tab === 'claude') { const todo = todoIn(x.note); return `<button class="it${n ? '' : ' read'}" data-msg="${esc(x.id)}" data-kind="claude"><span class="th">${ic('claude')}</span><b>${esc(noteTitle(x.note))}</b><small>${todo ? plural(todo, 'thing') + ' to do' : esc(cutText(noteText(x.note), 90))}</small><span class="r">${n ? '<span class="nn">new</span>' : when}</span></button>`; }
+  return `<button class="it who${n ? '' : ' read'}" data-msg="${esc(x.id)}" data-kind="${x.tab}">${face(x.who)}<b>${esc(x.who)}</b><small>${last.channel === 'me' ? 'You: ' : ''}${esc(cutText(msgText(last), 90) || 'shared something')}</small><span class="r">${n ? `<span class="nn">${n}</span>` : when}</span></button>`;
 }
-
-async function renderMessages() {
-  const list = $('#msglist');
-  $('#msg-archived').textContent = msgArchived ? 'hide archived' : 'show archived';
-  try {
-    msgData = await api('/api/messages?refresh=1' + (msgArchived ? '&archived=1' : ''));
-  } catch (e) { list.innerHTML = `<span class="warn">${esc(e.message)}</span>`; return; }
-  const z = msgData.zulip, ig = msgData.instagram || {};
-  $('#msg-compose').hidden = !z;
-  $('#msg-state').innerHTML = (z ? `direct messages on Zulip land here${msgData.dm_error ? ` <span class="warn">(last check failed: ${esc(msgData.dm_error)})</span>` : ''}; ` : 'connect a group in the friends tab and your friends\' direct messages land here too; ') +
-    (ig.on ? `Instagram direct messages of @${esc(ig.username)} too${ig.error ? ` <span class="warn">(last check failed: ${esc(ig.error)})</span>` : ''}${msgData.fetching ? ' <span class="faint">(checking…)</span>' : ''}; ` : '') +
-    'a reel, video, post or paper a friend sends goes to your inbox on its own; Claude leaves notes here when you connect it (settings → Claude).';
-  setMsgCount(msgData.unread);
-  paintMessages();
-  // direct messages are being fetched behind this: look again in a moment
+function drawMsgIndex() {
+  const q = $('#msgq').value.trim().toLowerCase(), z = msgData.zulip, ig = msgData.instagram || {}, here = msgAll.filter(x => x.gone === msgOld);
+  const has = k => k === 'all' || k === 'claude' || here.some(x => x.tab === k) || (k === 'zulip' ? z : ig.on), fresh = k => here.filter(x => (k === 'all' || x.tab === k) && unreadIn(x).length).length;
+  $('#msgchips').innerHTML = ['all', 'claude', 'zulip', 'ig'].filter(has).map(k => `<button data-msgf="${k}" data-kind="${k}" class="${k === msgKind ? 'on' : ''}" aria-pressed="${k === msgKind}" title="${fresh(k)} unread"><b>${fresh(k)}</b>${k === 'all' ? 'All' : MSG_TAB[k]}</button>`).join('');
+  $('#msgwrite').hidden = !z;
+  const errs = [msgData.dm_error && 'Zulip: ' + msgData.dm_error, ig.on && ig.error && 'Instagram: ' + ig.error].filter(Boolean);
+  $('#msgerrs').innerHTML = errs.length ? `<details class="err"><summary>${errs.length > 1 ? 'Zulip and Instagram' : errs[0].split(':')[0]} could not be checked</summary>${esc(errs.join('\n'))}</details>` : '';
+  const at = Math.max(msgData.dm_at || 0, ig.at || 0); $('#msgwhen').innerHTML = msgData.fetching ? 'Checking…' : at ? `Checked ${agoS(at)} ago` : '';
+  const l = here.filter(x => (msgKind === 'all' || x.tab === msgKind) && (!q || [x.who, ...x.msgs.flatMap(m => [m.title, msgText(m)])].some(t => (t || '').toLowerCase().includes(q))));
+  msgRows = l.map(x => x.id);
+  let h = '', g = null;
+  for (const x of l) { const d = spanLabel(lastTs(x)); if (d !== g) h += `<h4><span>${esc(g = d)}</span></h4>`; h += msgRow(x); }
+  const why = q ? 'No message matches.' : msgOld ? 'Nothing archived.' : msgKind === 'claude' ? 'No notes from Claude yet. Connect it in <button class="link" data-settings="claude">Settings</button> and its daily briefing lands here.' : msgKind === 'zulip' ? 'No direct messages on Zulip yet.' : msgKind === 'ig' ? 'No Instagram conversations yet.'
+    : `Nothing here yet. Notes from Claude${z ? '' : ', your friends’ direct messages once you <button class="link" data-v="friends">connect a group</button>,'} and Instagram’s, from <button class="link" data-settings="instagram">Settings</button>, land here.`;
+  paintIndex('#msgindex', h || `<div class="empty">${why}</div>`);
+}
+async function loadMessages() {
+  msgBusy = true;
+  try { msgData = await api('/api/messages?refresh=1' + (msgOld ? '&archived=1' : '')); }
+  catch (e) { toast(e.message); return; } finally { msgBusy = false; }
+  buildMessages(); setMsgCount(msgData.unread);
   clearTimeout(msgPoll);
-  if (msgData.fetching) msgPoll = setTimeout(() => { if (view === 'messages') renderMessages(); }, 4000);
+  if (msgData.fetching) msgPoll = setTimeout(() => { if (view === 'messages') loadMessages(); }, 4000);  // the direct messages are being fetched behind this: look again in a moment
+  if (view !== 'messages') return;
+  render();
+  const x = msgOf(msgOpen), came = x && !msgQuiet ? unreadIn(x).map(m => m.id) : [];  // something arrived in the one you are reading
+  if (came.length) { came.forEach(i => msgFresh.add(i)); readMsgs(x); }
 }
-let msgPoll = null;
-function paintMessages() {
-  const list = $('#msglist'), all = msgData.messages;
-  const counts = { claude: 0, zulip: 0, ig: 0 };
-  for (const m of all) if (!m.read && m.channel !== 'me') counts[msgTabOf(m)]++;
-  for (const k in counts) { const e = $('#mcnt-' + k); if (e) e.textContent = counts[k] ? ` ${counts[k]}` : ''; }
-  document.querySelectorAll('.mtabs button').forEach(x => x.classList.toggle('on', x.dataset.mt === msgTab));
-  const msgs = all.filter(m => msgTabOf(m) === msgTab);
-  $('#msg-compose').hidden = !(msgTab === 'zulip' && msgData.zulip);
-  $('#msg-foldall').textContent = msgTab === 'claude' ? 'fold all' : 'close all';
-  if (!msgs.length) {
-    const why = msgTab === 'claude' ? 'no notes from Claude yet: connect it under settings → Claude, and the daily briefing lands here.'
-      : msgTab === 'zulip' ? (msgData.zulip ? 'no direct messages on Zulip yet.' : 'connect a group in the friends tab and your friends’ direct messages land here.')
-      : ((msgData.instagram || {}).on ? 'no Instagram conversations fetched yet.' : 'connect your Instagram account under settings → Instagram and your direct messages land here.');
-    list.innerHTML = `<p class="meta">${why}</p>`;
-    return;
+let msgQuiet = false;  // the open one was not opened by you: it stays unread
+function renderMessages() {
+  if (!msgData) { paintIndex('#msgindex', '<div class="empty">Reading your messages…</div>'); drawReader(); if (!msgBusy) loadMessages(); return; }
+  drawMsgIndex();
+  if (!msgOpen || (msgOpen !== '+write' && !msgOf(msgOpen))) { msgOpen = msgRows[0] || null; msgQuiet = true; msgWhole = false; const x = msgOf(msgOpen); msgFresh = new Set(x ? unreadIn(x).map(m => m.id) : []); }
+  markCurrent(); drawReader();
+}
+async function readMsgs(x) {
+  const ids = unreadIn(x).map(m => m.id); if (!ids.length) return;
+  x.msgs.forEach(m => { m.read = true; }); drawMsgIndex(); markCurrent();
+  try { const r = await api('/api/messages/update', { ids, read: true }); setMsgCount(r.unread); } catch (e) { /* asked again the next time it is opened */ }
+}
+function openMsg(id) {
+  captureDrafts(); const x = msgOf(id), again = id === msgOpen; msgOpen = id; msgQuiet = false;
+  if (!again) { msgWhole = false; msgFresh = new Set(x ? unreadIn(x).map(m => m.id) : []); }
+  document.body.classList.add('reading'); markCurrent(true); drawReader();
+  if (x) readMsgs(x);
+}
+async function writeTo() {
+  openMsg('+write');
+  if (!msgPeople) { try { msgPeople = await api('/api/zulip/people'); } catch (e) { toast(e.message); } }
+  const P = msgPeople || [], to = P.some(p => p.email === msgTo) ? msgTo : (P[0] || {}).email;
+  $('#wr_to').innerHTML = '<legend>To</legend>' + (P.length ? P.map(p => `<label class="pk"><input type="radio" name="to" value="${esc(p.email)}"${p.email === to ? ' checked' : ''}>${face(p.name)}${esc(p.name)}</label>`).join('') : '<span class="meta">Nobody else is in the group yet.</span>');
+  $('#wr_text').focus();
+}
+async function sendNew() {
+  const to = $('#wr_to input:checked'), text = $('#wr_text').value.trim(), st = $('#wr_status'); if (!to) return; if (!text) { $('#wr_text').focus(); return; }
+  $('#wr_send').disabled = true; st.textContent = 'Sending…'; msgTo = to.value;
+  try {
+    const r = await api('/api/messages/send', { text, to: [to.value] }); $('#wr_text').value = st.textContent = ''; toast('Sent');
+    await loadMessages(); const x = msgAll.find(c => c.msgs.some(m => m.id === r.id)); if (x && view === 'messages' && msgOpen === '+write') openMsg(x.id);
+  } catch (e) { st.textContent = e.message; }
+  $('#wr_send').disabled = false;
+}
+async function archiveMsg(x, on) {
+  const ids = x.msgs.map(m => m.id), n = msgRows.indexOf(x.id);
+  try { await api('/api/messages/update', { ids, archived: on }); } catch (e) { toast(e.message); return; }
+  x.msgs.forEach(m => { m.archived = on ? 1 : 0; }); x.gone = on;
+  if (msgOpen === x.id) { msgOpen = msgRows[n + 1] || msgRows[n - 1] || null; msgQuiet = true; msgFresh.clear(); msgWhole = false; }
+  render();
+  toast(on ? 'Archived' : 'Back in your messages', 7000, async () => { await archiveMsg(x, !on); msgOpen = x.id; loadMessages(); });
+}
+function msgActs() {
+  const x = msgOf(msgOpen); if (!x) return '';
+  return `<button class="plain" data-a="msg-archive">${ic('archive')}<span>${x.gone ? 'Unarchive' : 'Archive'}</span></button>` + (x.msgs.some(m => m.channel !== 'me') ? `<button class="plain" data-a="msg-unread">${ic('messages')}<span>Mark unread</span></button>` : '');
+}
+const clockAt = ts => new Date(ts * 1000).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+const ONLY = 80;  // of a long exchange, until you ask for the rest
+function msgView() {
+  if (msgOpen === '+write') return { key: '+write', kind: 'talk', writing: true, head: '<h1>Write to a friend</h1><p class="sub">It goes as a direct message on Zulip.</p>', rows: [], after: '' };
+  const x = msgOf(msgOpen); if (!x) return null;
+  const V = { key: x.id, after: '' };
+  if (x.tab === 'claude') {
+    const m = x.note, links = (m.links || []).map(linkCard).join(''), said = x.msgs.filter(r => r !== m);
+    return { ...V, kind: 'claude', head: `<h1>${esc(noteTitle(m))}</h1><p class="sub">${m.channel === 'me' ? 'From you' : 'A note from Claude'}, ${esc(new Date(m.ts * 1000).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }))}</p>`,
+      rows: [`<div class="rd note" data-note="${esc(x.id)}">${m.meta && m.meta.html ? m.body : md(m.body)}</div>${links ? `<h2 class="linked">In this note</h2>${links}` : ''}${said.map(r => `<div class="back${r.channel === 'me' ? '' : ' them'}"><b>${r.channel === 'me' ? 'You' : 'Claude'}</b><small>${agoS(r.ts)} ago</small><div>${md(r.body)}</div></div>`).join('')}`],
+      dock: { key: x.id, hint: 'Answer Claude', note: 'Claude reads it the next time it looks at your messages.' } };
   }
-  if (msgTab !== 'claude') { list.innerHTML = conversations(msgs, msgTab).map(convCard).join(''); return; }
-  // Claude's notes: replies sit under what they answer; the rest newest first
-  const byId = {}, roots = [];
-  msgs.forEach(m => { byId[m.id] = m; m.children = []; });
-  msgs.forEach(m => { if (m.reply_to && byId[m.reply_to]) byId[m.reply_to].children.push(m); else roots.push(m); });
-  const tree = m => msgCard(m) + (m.children.length ? `<div class="mreplies">${m.children.sort((a, b) => a.ts - b.ts).map(tree).join('')}</div>` : '');
-  list.innerHTML = roots.map(tree).join('');
+  const l = msgWhole ? x.msgs : x.msgs.slice(-ONLY), line = l.findIndex(m => msgFresh.has(m.id)); let prev = 0;
+  const bubbles = l.map((m, k) => { const gap = m.ts - prev > 3600; prev = m.ts; return (gap ? `<p class="gap">${esc(cap(dayLabel(m.ts)))}, ${clockAt(m.ts)}</p>` : '') + (k === line && k ? '<p class="newline">New</p>' : '') + bubble(m); }).join('');
+  const them = [...x.msgs].reverse().find(m => m.channel !== 'me'), left = x.tab !== 'ig' ? Infinity : them ? 24 - (Date.now() / 1000 - them.ts) / 3600 : 0;  // Meta's rule: an app may answer for a day
+  return { ...V, kind: 'chat', end: true, head: '', rows: [`<div class="with">${face(x.who)}<b>${esc(x.who)}</b><span>${MSG_TAB[x.tab]}</span></div>${l.length < x.msgs.length ? `<button class="older" data-a="msg-whole">${plural(x.msgs.length - l.length, 'earlier message')}</button>` : ''}<div class="chat">${bubbles}</div>`],
+    dock: { key: x.id, hint: 'Message ' + x.who, note: left < 10 ? `Instagram lets you answer for another ${left < 1 ? Math.max(1, Math.round(left * 60)) + ' min' : Math.round(left) + ' h'}.` : '',
+      closed: left > 0 ? '' : `Instagram only lets apps answer within a day of their last message. ${esc(x.who)} has to write again, or you can answer from Instagram.` } };
 }
+function bubble(m) {
+  const bare = !/<(img|video)/i.test(m.body || '') && !msgText(m).replace(/https?:\/\/\S+/g, '').trim(), cards = (m.links || []).map(linkCard).join('');  // a message that is only a link is its card
+  return `<div class="bb${m.channel === 'me' ? ' me' : ''}${bare && cards ? ' bare' : ''}" title="${esc(new Date(m.ts * 1000).toLocaleString())}">${bare && cards ? '' : `<div class="mbody${m.meta && m.meta.html ? ' html' : ''}">${m.meta && m.meta.html ? m.body : md(m.body)}</div>`}${cards}</div>`;
+}
+async function msgClick(b) {
+  const a = b.dataset.a, x = msgOf(msgOpen);
+  if (a === 'msg-inbox') { b.disabled = true; try { await api('/api/inbox', { url: b.dataset.url, via: 'message' }); toast('In your inbox'); } catch (e) { toast(e.message); b.disabled = false; } return; }
+  if (!x) return;
+  if (a === 'msg-whole') { const s = $('#scroll'), below = s.scrollHeight - s.scrollTop; msgWhole = true; drawReader(); s.scrollTop = s.scrollHeight - below; }
+  if (a === 'msg-archive') archiveMsg(x, !x.gone);
+  if (a === 'msg-unread') {
+    const ids = [x.tab === 'claude' ? x.note : [...x.msgs].reverse().find(m => m.channel !== 'me')].filter(Boolean).map(m => m.id); if (!ids.length) return;
+    try { const r = await api('/api/messages/update', { ids, read: false }); x.msgs.forEach(m => { if (ids.includes(m.id)) m.read = false; }); msgQuiet = true; setMsgCount(r.unread); drawMsgIndex(); markCurrent(); toast('Marked unread'); } catch (e) { toast(e.message); }
+  }
+}
+
+// ticking a task in one of Claude's notes rewrites that line of the note
+document.addEventListener('change', async e => {
+  const cb = e.target;
+  if (!(cb instanceof HTMLInputElement) || cb.type !== 'checkbox' || cb.dataset.line === undefined) return;
+  const box = cb.closest('[data-note]'), x = box && msgOf(box.dataset.note); if (!x) return;
+  const m = x.note, was = m.body, lines = was.replace(/\r/g, '').split('\n'), i = +cb.dataset.line, paint = () => { cb.closest('li').classList.toggle('done', cb.checked); drawMsgIndex(); markCurrent(); };
+  lines[i] = cb.checked ? lines[i].replace(/\[ \]/, '[x]') : lines[i].replace(/\[[xX]\]/, '[ ]');
+  m.body = lines.join('\n'); paint();
+  try { await api('/api/messages/update', { id: m.id, body: m.body }); }
+  catch (err) { m.body = was; cb.checked = !cb.checked; paint(); toast(err.message); }
+});
 
 // the settings panel shows the MCP address of this very instance (the port can differ from the default)
 (function mcpAddress() { const u = location.origin + '/mcp'; const e = $('#mcp_url'), c = $('#mcp_cmd'); if (e) e.textContent = u; if (c) c.textContent = 'claude mcp add --transport http feedel ' + u; })();
@@ -1897,85 +2011,6 @@ async function igClick(b) {
 }
 function setMsgCount(n) { const e = $('#msgcnt'); if (e) e.textContent = n || ''; }
 
-async function msgClick(b) {
-  if (b.dataset.mt) { showMsgTab(b.dataset.mt); return; }
-  const conv = b.closest('.conv');
-  if (conv && b.dataset.a && b.dataset.a.startsWith('conv-')) {
-    const key = conv.dataset.conv, cm = msgData.messages.filter(x => msgTabOf(x) === msgTab && convKey(x) === key);
-    const unread = cm.filter(x => !x.read && x.channel !== 'me').map(x => x.id);
-    if (b.dataset.a === 'conv-toggle') {
-      if (convOpen.has(key)) convOpen.delete(key); else convOpen.add(key);
-      saveConvOpen(); paintMessages();
-      if (convOpen.has(key) && unread.length) { try { const r = await api('/api/messages/update', { ids: unread, read: true }); cm.forEach(x => { x.read = true; }); setMsgCount(r.unread); paintMessages(); } catch (e) { /* stays unread */ } }
-      return;
-    }
-    if (b.dataset.a === 'conv-read') { await api('/api/messages/update', { ids: unread, read: true }); await renderMessages(); return; }
-    if (b.dataset.a === 'conv-archive') { await api('/api/messages/update', { ids: cm.map(x => x.id), archived: !cm.every(x => x.archived) }); await renderMessages(); return; }
-    if (b.dataset.a === 'conv-send') {
-      const ta = conv.querySelector('.creply textarea'); const text = ta.value.trim(); if (!text) return;
-      b.disabled = true;
-      try { await api('/api/messages/send', { text, reply_to: +conv.dataset.last }); await renderMessages(); }
-      catch (e) { toast(e.message, 6000); b.disabled = false; }
-      return;
-    }
-  }
-  const card = b.closest('.msgcard'); const mid = card ? +card.dataset.mid : null;
-  const m = mid && msgData ? msgData.messages.find(x => x.id === mid) : null;
-  if (b.id === 'msg-refresh') { b.disabled = true; try { const r = await api('/api/messages/refresh', {}); if (r.error) toast(r.error, 5000); } finally { b.disabled = false; } await renderMessages(); return; }
-  if (b.id === 'msg-archived') { msgArchived = !msgArchived; await renderMessages(); return; }
-  if (b.id === 'msg-foldall') {
-    if (msgTab !== 'claude') { document.querySelectorAll('.conv').forEach(c => convOpen.delete(c.dataset.conv)); saveConvOpen(); paintMessages(); return; }
-    const cards = [...document.querySelectorAll('.msgcard')]; const on = cards.some(c => !c.classList.contains('folded')); cards.forEach(c => foldMsg(c, on)); b.textContent = on ? 'unfold all' : 'fold all'; return;
-  }
-  if (b.id === 'msg-compose') {
-    $('#msg-composer').hidden = false; $('#msg-text').focus();
-    if (!msgPeople) { try { msgPeople = await api('/api/zulip/people'); } catch (e) { toast(e.message); msgPeople = []; } }
-    $('#msg-to').innerHTML = msgPeople.length ? msgPeople.map(p => `<option value="${esc(p.email)}">${esc(p.name)}</option>`).join('') : '<option value="">nobody else in the group yet</option>';
-    return;
-  }
-  if (b.id === 'msg-cancel') { $('#msg-composer').hidden = true; return; }
-  if (b.id === 'msg-send') {
-    const to = $('#msg-to').value, text = $('#msg-text').value.trim();
-    if (!to || !text) { toast(to ? 'write something first' : 'choose whom to write to'); return; }
-    b.disabled = true;
-    try { await api('/api/messages/send', { text, to: [to] }); $('#msg-text').value = ''; $('#msg-composer').hidden = true; toast('sent'); await renderMessages(); }
-    catch (e) { toast(e.message, 5000); } finally { b.disabled = false; }
-    return;
-  }
-  if (b.dataset.a === 'msg-inbox') { try { await api('/api/inbox', { url: b.dataset.url, via: 'message' }); toast('in your inbox'); } catch (e) { toast(e.message); } return; }
-  if (!m) return;
-  if (b.dataset.a === 'msg-read') { await api('/api/messages/update', { id: mid, read: !m.read }); await renderMessages(); return; }
-  if (b.dataset.a === 'msg-archive') { await api('/api/messages/update', { id: mid, archived: !m.archived }); await renderMessages(); return; }
-  if (b.dataset.a === 'msg-reply') {
-    let box = card.querySelector('.mreply');
-    if (box) { box.remove(); return; }
-    box = document.createElement('div'); box.className = 'mreply';
-    const who = m.channel === 'claude' ? 'Claude reads this the next time it looks at your messages' : m.channel === 'ig' ? `a direct message to ${esc(m.sender || 'them')} on Instagram (Meta allows it within 24 h of their last message)` : `a direct message to ${esc(m.sender || 'them')} on Zulip`;
-    box.innerHTML = `<textarea rows="3" placeholder="${who}"></textarea><div class="row"><button class="solid" data-a="msg-reply-send">send</button><span class="meta">${who}</span></div>`;
-    card.appendChild(box); box.querySelector('textarea').focus();
-    return;
-  }
-  if (b.dataset.a === 'msg-reply-send') {
-    const ta = card.querySelector('.mreply textarea'); const text = ta.value.trim();
-    if (!text) return;
-    b.disabled = true;
-    try { await api('/api/messages/send', { text, reply_to: mid }); if (!m.read) await api('/api/messages/update', { id: mid, read: true }); await renderMessages(); }
-    catch (e) { toast(e.message, 5000); b.disabled = false; }
-  }
-}
-
-// ticking a task in one of Claude's notes rewrites that line of the note
-document.addEventListener('change', async e => {
-  const cb = e.target;
-  if (!(cb instanceof HTMLInputElement) || cb.type !== 'checkbox' || cb.dataset.line === undefined) return;
-  const card = cb.closest('.msgcard'); if (!card || !msgData) return;
-  const m = msgData.messages.find(x => x.id === +card.dataset.mid); if (!m) return;
-  const lines = m.body.replace(/\r/g, '').split('\n'); const i = +cb.dataset.line;
-  lines[i] = cb.checked ? lines[i].replace(/\[ \]/, '[x]') : lines[i].replace(/\[[xX]\]/, '[ ]');
-  try { const u = await api('/api/messages/update', { id: m.id, body: lines.join('\n') }); m.body = u.body; cb.closest('li').classList.toggle('done', cb.checked); }
-  catch (err) { toast(err.message); cb.checked = !cb.checked; }
-});
-
 /* ------------------------------------------------------------ "take to claude": the item as the opening prompt of a new conversation */
 
 function claudePrompt(i) {
@@ -2022,17 +2057,22 @@ document.addEventListener('click', async e => {
     try { await api('/api/inbox', { url: target, via: 'post' }); toast('in your inbox'); } catch (err) { toast(err.message + ' — opening it in the browser', 5000); window.open(target, '_blank', 'noopener'); }
     return;
   }
-  const ch = e.target.closest('.conv .chead[data-a="conv-toggle"]');
-  if (ch && !e.target.closest('a,button')) { msgClick(ch); return; }
-  const who = e.target.closest('.msgcard > .who[data-a="msg-fold"]');
-  if (who && !e.target.closest('a, button')) { const card = who.parentElement; foldMsg(card, !card.classList.contains('folded')); return; }
   const b = e.target.closest('button');
   if (!b) return;
-  if (b.dataset.v) { closeOver(); captureDrafts(); view = b.dataset.v; cameFrom = null; document.body.classList.remove('reading'); $('main').scrollTop = 0; location.hash = view === 'feed' ? '' : view; render(); if (view === 'following') { loadSubs(); loadSync(); } else load(); return; }
+  if (b.dataset.v) { closeOver(); captureDrafts(); view = b.dataset.v; cameFrom = null; document.body.classList.remove('reading'); $('main').scrollTop = 0; location.hash = view === 'feed' ? '' : view; render(); if (view === 'following') { loadSubs(); loadSync(); } else if (view === 'messages') loadMessages(); else { if (view === 'talk' && talkAll) loadTalk(); load(); } return; }
   if (b.id && b.id.startsWith('fr-')) { friendsClick(b); return; }
   if (b.id === 'compact') { setCompact(!document.body.classList.contains('compact')); return; }
   if (b.dataset.st) { showSettingsTab(b.dataset.st); return; }
-  if ((b.id && b.id.startsWith('msg-')) || b.dataset.mt || (b.dataset.a && (b.dataset.a.startsWith('msg-') || b.dataset.a.startsWith('conv-')))) { msgClick(b); return; }
+  if (b.dataset.settings) { closeOver(); $('#settings').hidden = false; showSettingsTab(b.dataset.settings); fillSettings(); return; }
+  if (b.dataset.a && b.dataset.a.startsWith('msg-')) { msgClick(b); return; }
+  if (b.dataset.msg) { openMsg(b.dataset.msg); return; }
+  if (b.dataset.msgf) { msgKind = b.dataset.msgf; render(); $('#msgindex').scrollTop = 0; return; }
+  if (b.id === 'msgwrite') { writeTo(); return; }
+  if (b.id === 'msgrf') { b.disabled = true; $('#msgwhen').textContent = 'Checking…'; try { const r = await api('/api/messages/refresh', {}); if (r.error) toast(r.error, 5000); } catch (err) { toast(err.message, 5000); } b.disabled = false; loadMessages(); return; }
+  if (b.dataset.topickey) { openTopic(b.dataset.topickey); return; }
+  if (b.dataset.talkf) { talkKind = b.dataset.talkf; render(); $('#talkindex').scrollTop = 0; return; }
+  if (b.dataset.a === 'talk-search') { searchTalk(); return; }
+  if (b.dataset.a === 'visit') { visit(b.closest('article').dataset.id); return; }
   if (b.dataset.src !== undefined) { openSource(...splitKey(b.dataset.src)); if (b.closest('.index')) $('#scroll').focus({ preventScroll: true }); return; }
   if (b.dataset.a === 'goback') { goBack(); return; }
   if (b.dataset.kept) { openKept(b.dataset.kept); $('#scroll').focus({ preventScroll: true }); return; }
@@ -2073,21 +2113,18 @@ document.addEventListener('click', async e => {
     const host = b.closest('article, .topic'), t = threads.get(hostKey(host));
     b.textContent = 'refreshing…';
     try { await api('/api/zulip/refresh', { stream: t && t.stream }); } catch (err) { toast(err.message); }
-    talkTopics = {}; await refreshThread(host); return;
+    talkChanged(); await refreshThread(host); return;
   }
   if (b.dataset.a === 'react') { react(b, b.dataset.emoji, b.dataset.code, b.dataset.type); return; }
   if (b.dataset.a === 'react-pick') { b.outerHTML = `<span class="pick">${EMOJI_PICK.map(([n, c]) => `<button data-a="react" data-emoji="${n}" data-code="${c}" data-type="unicode_emoji" title=":${n}:">${String.fromCodePoint(parseInt(c, 16))}</button>`).join('')}</span>`; return; }
   if (b.dataset.a === 'edit') { startEdit(b); return; }
   if (b.dataset.a === 'edit-save') { saveEdit(b); return; }
   if (b.dataset.a === 'edit-cancel') { cancelEdit(b); return; }
-  if (b.closest('#streams') && b.dataset.stream !== undefined) { talkStream = b.dataset.stream; talkSearch = null; $('#talkq').value = ''; render(); return; }
-  if (b.id === 'nt_open') { const f = $('#newtopic'); f.hidden = !f.hidden; if (!f.hidden) $('#nt_topic').focus(); return; }
-  if (b.id === 'nt_cancel') { $('#newtopic').hidden = true; return; }
-  if (b.id === 'talkq_clear') { talkSearch = null; $('#talkq').value = ''; renderTalk(); return; }
+  if (b.id === 'nt_open') { $('#nt_stream').innerHTML = ((data.zulip || {}).streams || []).map(x => `<option${x.name === talkKind ? ' selected' : ''}>${esc(x.name)}</option>`).join(''); openTopic('+new'); $('#nt_topic').focus(); return; }
   if (b.id === 'talkrf') {
-    b.textContent = 'refreshing…';
-    try { await api('/api/zulip/refresh', { stream: curStream() }); } catch (err) { toast(err.message); }
-    talkTopics = {}; talkSearch = null; await load(); b.textContent = 'refresh'; return;
+    b.disabled = true; $('#talkwhen').textContent = 'Reading…';
+    try { await api('/api/zulip/refresh', {}); } catch (err) { toast(err.message); }
+    await load(); await loadTalk(); b.disabled = false; return;
   }
   if (b.dataset.a === 'src-follow') { const s = src.sub; b.disabled = true; try { await followRef(s.id, s.kind, s.name); if (subOpen === subKey(s)) fetchSource(subOpen); } catch (err) { toast(err.message); b.disabled = false; } return; }
   if (b.dataset.a === 'src-mute' || b.dataset.a === 'src-unfollow') { (b.dataset.a === 'src-mute' ? muteSub : unfollowSub)(...splitKey(subOpen)); return; }
@@ -2200,6 +2237,9 @@ document.addEventListener('input', e => {
   if (inp.id === 'fr-link' || inp.id === 'fr-organizer') { queueInviteSave(); return; }
   if (inp.id === 'addq') { const k = guessKind(inp.value.trim()); if (k && $('#addkind').value !== k) { $('#addkind').value = k; $('#addhint').textContent = HINTS[k]; } return; }
   if (inp.id === 'libsearch') return renderLibrary();
+  if (inp.id === 'talkq') { if (talkAll) { drawTalkIndex(); markCurrent(); } return; }
+  if (inp.id === 'msgq') { if (msgData) { drawMsgIndex(); markCurrent(); } return; }
+  if (inp.id === 'say') { drafts.set(dockKey, inp.value); growSay(); return; }
   if (inp.dataset.k && inp.closest('.person')) {
     const { kind, id } = inp.closest('.person').dataset;
     queueSubUpdate(kind, id, { [inp.dataset.k]: inp.value });
@@ -2207,6 +2247,8 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', async e => {
   if (e.target.id === 'subsort') { subWide.clear(); e.target.blur(); render(); $('#subindex').scrollTop = 0; }
+  if (e.target.id === 'talknew') { e.target.blur(); render(); }
+  if (e.target.id === 'msgold') { msgOld = e.target.checked; e.target.blur(); msgOpen = null; loadMessages(); }
   if (e.target.id === 'libtagsel') { libTag = e.target.value || null; e.target.blur(); render(); $('#libindex').scrollTop = 0; }
   if (e.target.id === 'tagin' && e.target.value.trim()) addTags(e.target.value, false);
   if (e.target.id === 'tagsel') { tagFilter = e.target.value || null; axResults = ytResults = null; e.target.blur(); render(); $('#index').scrollTop = 0; }
@@ -2219,7 +2261,9 @@ $('#addf').addEventListener('submit', e => { e.preventDefault(); addOrSearch(); 
 $('#axsearch').addEventListener('submit', e => { e.preventDefault(); searchArxiv(); });
 $('#musicform').addEventListener('submit', e => { e.preventDefault(); searchMusic(); });
 $('#musicwhat').addEventListener('change', () => { if (musicResults) searchMusic(); });
-$('#talksearch').addEventListener('submit', e => { e.preventDefault(); searchTalk(); });
+$('#dockform').addEventListener('submit', e => { e.preventDefault(); sendDock(); });
+$('#writeto').addEventListener('submit', e => { e.preventDefault(); sendNew(); });
+$('#say').addEventListener('focus', () => { const t = view === 'talk' && threads.get(talkOpen); if (t && t.quiet && t.msgs) { t.quiet = false; markRead(t, t.msgs); } const x = view === 'messages' && msgQuiet && msgOf(msgOpen); if (x) { msgQuiet = false; readMsgs(x); } });
 $('#newtopic').addEventListener('submit', e => { e.preventDefault(); postTopic(); });
 $('#linkform').addEventListener('submit', async e => {
   e.preventDefault();
@@ -2238,7 +2282,7 @@ document.addEventListener('keydown', e => {
   const inField = e.target.matches && e.target.matches('input, select, textarea, [contenteditable]');
   if (e.key === 'Escape') {
     if (closeOver()) { e.target.blur && e.target.blur(); return; }
-    if (inField) { if (e.target === $('#feedsearch')) { $('#feedsearch').value = ''; feedQuery = ''; ytResults = null; render(); } if (e.target.matches('#libsearch, #subfilter') && e.target.value) { e.target.value = ''; render(); } e.target.blur(); }
+    if (inField) { if (e.target === $('#feedsearch')) { $('#feedsearch').value = ''; feedQuery = ''; ytResults = null; render(); } if (e.target.matches('#libsearch, #subfilter, #talkq, #msgq') && e.target.value) { e.target.value = ''; render(); } e.target.blur(); }
     else { setCur(null); document.body.classList.remove('focus', 'reading'); }
     return;
   }
@@ -2246,6 +2290,8 @@ document.addEventListener('keydown', e => {
     if (e.key === 'Enter' && e.target.id === 'tagin') { e.preventDefault(); addTags(e.target.value, true); }
     else if (e.key === ',' && e.target.id === 'tagin') { e.preventDefault(); addTags(e.target.value, true); }
     else if (e.key === 'Enter' && e.target.id === 'why') e.target.blur();
+    else if (e.key === 'Enter' && e.target.id === 'say' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendDock(); }
+    else if (e.key === 'Enter' && e.target.id === 'talkq') searchTalk();
     else if (e.key === 'Enter' && e.target === $('#feedsearch') && feedQuery && (kindFilter === 'all' || kindFilter === 'yt') && !entries.length) searchYouTube();
     return;
   }
@@ -2257,8 +2303,9 @@ document.addEventListener('keydown', e => {
   if (onDesk()) {
     if (k === 'ArrowRight' || k === 'ArrowLeft') { step(k === 'ArrowRight' ? 1 : -1); e.preventDefault(); return; }
     if (k === 'f') { toggleList(); return; }
-    if (k === ' ') { const s = $('#scroll'); e.preventDefault(); if (s.scrollTop + s.clientHeight >= s.scrollHeight - 4) step(1); else s.scrollBy({ top: s.clientHeight * .85, behavior: 'smooth' }); return; }
+    if (k === ' ') { const s = $('#scroll'); e.preventDefault(); if (s.scrollTop + s.clientHeight >= s.scrollHeight - 4 && view !== 'talk' && view !== 'messages') step(1); else s.scrollBy({ top: s.clientHeight * .85, behavior: 'smooth' }); return; }
   }
+  if (view === 'talk' || view === 'messages') { if (k === 'r' && !$('#dockform').closest('[hidden]') && !$('#dockform').hidden) { $('#say').focus(); e.preventDefault(); } return; }
   const art = curArticle(); if (!art) return;
   const id = art.dataset.id, link = sel => { const l = art.querySelector(sel); if (l) window.open(l.href, '_blank', 'noopener'); };
   if ((k === 'o' || k === 'Enter') && oneOpen()) $('#ract button, #ract a')?.click();
@@ -2288,6 +2335,10 @@ document.addEventListener('click', e => {
 }, true);
 document.querySelectorAll('[data-ic]').forEach(e => { e.innerHTML = ic(e.dataset.ic); });
 window.addEventListener('load', () => typeset($('#list')));
+// a picture that arrives late does not push the end of a conversation out of sight
+let atEnd = false;
+$('#scroll').addEventListener('scroll', e => { const s = e.target; atEnd = s.scrollTop + s.clientHeight >= s.scrollHeight - 40; }, { passive: true });
+$('#list').addEventListener('load', e => { if (atEnd && (view === 'messages' || view === 'talk') && e.target.tagName === 'IMG') { const s = $('#scroll'); s.scrollTop = s.scrollHeight; } }, true);
 document.addEventListener('error', e => { const i = e.target; if (i.dataset && i.dataset.small) { i.src = i.dataset.small; delete i.dataset.small; } else if (i.dataset && i.dataset.name && i.matches('img.av')) i.outerHTML = face(i.dataset.name); }, true);  // no large still of a video: its small one; no picture of a channel: its initial
 let theme = null; try { theme = localStorage.getItem('theme'); } catch (e) { /* ignore */ }
 applyTheme(theme);
@@ -2302,4 +2353,4 @@ const srcHash = location.hash.match(/^#source\/(\w+)\/(.+)$/);
 if (srcHash) setTimeout(() => openSource(srcHash[1], decodeURIComponent(srcHash[2])), 0);
 load();
 if (view === 'following') { loadSubs(); loadSync(); }
-setInterval(() => { if (view === 'feed' && !axResults) load(true); else if (view === 'talk' && !talkSearch) { talkTopics = {}; load(); } }, 60000);
+setInterval(() => { if (view === 'feed' && !axResults) load(true); else if (view === 'talk') { load(true); loadTalk(); } }, 60000);

@@ -4138,7 +4138,7 @@ def keyed_items():
         return KEYED
 
 def add_links(known, it):
-    for u in (it.get("link"), it.get("id")):
+    for u in (it.get("link"), it.get("id"), item_link(it)):  # a video carries only its id
         k = canon_key(u) if u else None
         if k:
             known.setdefault(k, it)
