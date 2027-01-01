@@ -30,7 +30,7 @@ Everything is refetched every 30 minutes (`refresh_minutes`) and when you press 
 
 A listing opens as one sheet with its own toolbar. **This listing** is that announcement day, **3 days / Week** add the days before it, **All** is everything feedel holds, and the buttons next to them pick what arXiv announced: new submissions and cross-lists are shown, replacements are off until you ask for them. A paper you already saw as new that arXiv later re-announces as a replacement keeps its place and date, with a quiet "replaced" note. The first time a category is followed this way, the previous week of listings is read too, so *Week* has something to show. Long sections show ten papers and a button for the rest; formulas are typeset with KaTeX, which the page loads from a CDN (without a connection you see the TeX). **Search arXiv** asks arXiv directly: keywords (quote a phrase), author, a date range, sorted by newest, last updated or relevance. Click an author's name on any paper to follow them or list their papers; followed authors are highlighted. A keyword watch also highlights its words inside titles and abstracts, and the papers that match come first within their day, with the matched words in muted text; the order stays chronological otherwise. Every paper has abstract, abs and pdf links, copy link, and save, plus **cited by** and **references** from [INSPIRE-HEP](https://inspirehep.net): a flat list with title, authors, year, journal and citation count, each with "open on arXiv" when it has an arXiv id. When INSPIRE knows the paper itself, its journal and citation count sit in the by-line (cached a day). INSPIRE covers high-energy physics and its neighbours; a paper outside that simply gets no by-line.
 
-Keyboard, on the feed, the library and a source's page: `j` / `k` move between items (in the feed, along the index and inside a day of posts or papers), `←` / `→` go to the previous or next row of the index, Space reads on, `f` hides the index, `o` (or Enter) opens the highlighted one (a paper's abstract, play for a video, open for a post), `s` saves, `m` marks seen, `a` / `p` open a paper's abs page or pdf, `c` / `r` its citations or references, `/` goes to the search box, Escape clears, and `?` shows the list.
+Keyboard, on the feed, the library and *following*: `j` / `k` move between items (along the list to the left, and inside a day of posts or papers or a source's page), `←` / `→` go to the previous or next row of the list, Space reads on, `f` hides the list, `o` (or Enter) opens the highlighted one (a paper's abstract, play for a video, open for a post), `s` saves, `m` marks seen, `a` / `p` open a paper's abs page or pdf, `c` / `r` its citations or references, `/` goes to the search box, Escape clears, and `?` shows the list.
 
 ## Search
 
@@ -38,11 +38,13 @@ The box above the index filters what you follow as you type: titles, authors, de
 
 ## Following
 
-The *following* tab. Type a channel name and it searches YouTube channels; paste a `youtube.com` or `x.com` link, an `@handle` or a channel id and it is added directly. For Substack / RSS paste the site or feed link. For arXiv type a category, `au:Name Surname`, or keywords.
+The *following* tab has who you follow to the left and, to the right, the one you open. The list goes by who published last, by name, by when you followed them, by tag, or with the quiet ones first; sources that stopped answering come before the rest, except when it is X as a whole that is out of reach, which is said once at the top.
 
-Importing: Google Takeout `subscriptions.csv` (Takeout → deselect all → *YouTube and YouTube Music* → *all YouTube data included* → keep only *subscriptions*), OPML files from any reader, the X archive's `data/following.js`, or a pasted list with one entry per line. A line can be a link, a handle, a channel id, or a channel **name as it appears on YouTube** (`Andrew Steele`), which is matched through channel search; the import report says what each name matched and flags it when several small channels share the name. Imports never unfollow anything. **An unfollow is remembered**: syncs and imports leave previously unfollowed sources alone and say so in their report; the *previously unfollowed* list at the bottom of the following tab lets you follow one again or forget it so a later import may add it. Following something by hand always works and clears the memory.
+**+ Follow** opens the page to add more. Type a channel name and it searches YouTube channels; paste a `youtube.com` or `x.com` link, an `@handle` or a channel id and it is added directly. For Substack / RSS paste the site or feed link. For arXiv type a category, `au:Name Surname`, or keywords.
 
-Per source: **tags** (become filter chips), **mute**, a per-channel **min** length, and a **why** note.
+Importing: Google Takeout `subscriptions.csv` (Takeout → deselect all → *YouTube and YouTube Music* → *all YouTube data included* → keep only *subscriptions*), OPML files from any reader, the X archive's `data/following.js`, or a pasted list with one entry per line. A line can be a link, a handle, a channel id, or a channel **name as it appears on YouTube** (`Andrew Steele`), which is matched through channel search; the import report says what each name matched and flags it when several small channels share the name. Imports never unfollow anything. **An unfollow is remembered**: syncs and imports leave previously unfollowed sources alone and say so in their report; the *unfollowed before* list at the bottom of that page lets you follow one again or forget it so a later import may add it. Following something by hand always works and clears the memory.
+
+Per source: **tags** (they filter the feed), **mute**, a minimum length per channel, and a note on **why** you follow it. They are on the source's own page; **Edit as a list** puts the fields of everything in the list one under the other, for when there are many to go through.
 
 ## Keeping it in sync with your accounts
 
@@ -56,7 +58,7 @@ A one-time, ten-minute setup, because Google requires each app that reads your d
 2. *APIs & Services → Library*: enable **YouTube Data API v3**.
 3. *APIs & Services → OAuth consent screen*: external, fill in the app name and your email, add the scope `.../auth/youtube.readonly`, add yourself as a test user. Then **publish** the app (*Publishing status → In production*; no verification needed for personal use, you just click through an "unverified app" warning once). Leaving it in *Testing* makes Google expire the connection every seven days.
 4. *APIs & Services → Credentials → Create credentials → OAuth client ID*, type **Desktop app**. Download the JSON and save it as `client_secret.json` next to the program.
-5. In the page, *following → keep in sync → connect Google account*. The consent screen opens on accounts.google.com (not youtube.com, so a browser block does not interfere) and sends you back to localhost.
+5. In the page, *following → + Follow → YouTube account → Connect*. The consent screen opens on accounts.google.com (not youtube.com, so a browser block does not interfere) and sends you back to localhost.
 
 The token is stored in `google_token.json`; delete it or click *disconnect* to revoke.
 
@@ -86,7 +88,7 @@ Tweets are read through X's public syndication endpoint, which needs no login an
 
 ## Source pages
 
-Click any author's name in the feed, the inbox or the following list and you land on that source's page: avatar, handle, the **follow** or **unfollow** button, **mute**, and its tags, minimum length and "why" note, followed by its recent uploads or posts. A source you do not follow yet (a channel from an inbox link, an account a friend mentioned) is fetched on the spot so you can look before following.
+Click any author's name in the feed or the inbox, or a row of the following list, and you land on that source's page: avatar, handle, **follow** or **unfollow**, **mute**, and its tags, minimum length and "why" note, followed by its recent uploads or posts. Coming from the feed, *back to your feed* returns you to where you were. A source you do not follow yet (a channel from an inbox link, an account a friend mentioned) is fetched on the spot so you can look before following.
 
 ## Discussions, through Zulip
 
@@ -123,9 +125,9 @@ Papers, posts on X and blog posts have a **take to claude** action: it opens a n
 
 ## Library
 
-*Save* on anything puts it in the library, where it stays after it has left the feed. Each saved item takes **tags** and a **note**; the library filters by kind and tag and searches titles, authors, abstracts and notes. Seen and saved state live in `feedel.db`.
+*Save* on anything puts it in the library, where it stays after it has left the feed. Each saved item takes **tags** and a **note** on why you kept it, which sit above it when you open it and take the author's place in the list; the library filters by kind and tag and searches titles, authors, abstracts and notes. Taking something out of it can be undone for a few seconds, note and tags included. Seen and saved state live in `feedel.db`.
 
-*+ music* in the library's bar asks YouTube Music for **albums** (EPs and singles too) or **playlists** and shows a flat list of what it finds. **save** keeps one in the library under the *albums* or *playlists* chip, with tags and a note like everything else; **play all** opens the whole of it in mpv, and **what's in it** lists the songs, each playable on its own. feedel does the asking, without a login, and the browser never loads music.youtube.com.
+**+ Music** in the library asks YouTube Music for **albums** (EPs and singles too) or **playlists** and shows the covers of what it finds. Saving one keeps it in the library with tags and a note like everything else; **play all** opens the whole of it in mpv, and its songs are listed below, each playable on its own. feedel does the asking, without a login, and the browser never loads music.youtube.com.
 
 ## Messages: notes from Claude, direct messages from friends
 

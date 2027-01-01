@@ -39,7 +39,7 @@
 
 <div id="help" class="panel over help" hidden>
   <button class="x" data-close aria-label="Close" title="Close (Escape)">×</button>
-  <h2>keys <span class="meta">— on the feed, the library and a source's page</span></h2>
+  <h2>keys <span class="meta">— on the feed, the library and following</span></h2>
   <dl class="keys">
     <dt>j / k</dt><dd>next / previous: along the list, and inside a day of posts or papers</dd>
     <dt>← / →</dt><dd>previous / next in the list, skipping what is inside</dd>
@@ -168,8 +168,8 @@
     <span class="grow"></span><button id="quit" class="link">quit feedel</button></div>
 </div>
 
-<section id="view-feed">
-  <div class="pane">
+<section id="desk">
+  <div class="pane" data-for="feed">
     <header>
       <label class="find"><span data-ic="search"></span><input id="feedsearch" placeholder="Search your feed" aria-label="Search your feed" autocomplete="off"><kbd>/</kbd></label>
       <div class="kinds" id="chips"></div>
@@ -180,8 +180,25 @@
       <button class="solid">Open</button>
     </form>
     <div id="errs"></div>
-    <div id="index"></div>
+    <div id="index" class="index"></div>
     <footer><span class="meta" id="when"></span><span class="grow"></span><button id="linkbtn" title="Open a link here"><span data-ic="plus"></span>Link</button><button id="rf" title="Refresh what the list is showing"><span data-ic="refresh"></span>Refresh</button></footer>
+  </div>
+  <div class="pane" data-for="library" hidden>
+    <header>
+      <label class="find"><span data-ic="search"></span><input id="libsearch" placeholder="Search what you kept" aria-label="Search what you kept" autocomplete="off"><kbd>/</kbd></label>
+      <div class="kinds some" id="libchips"></div>
+      <div class="sift"><select id="libtagsel" aria-label="Your tags"></select><button id="musicbtn" class="add"><span data-ic="plus"></span>Music</button></div>
+    </header>
+    <div id="libindex" class="index"></div>
+  </div>
+  <div class="pane" data-for="following" hidden>
+    <header>
+      <label class="find"><span data-ic="search"></span><input id="subfilter" placeholder="Search who you follow" aria-label="Search who you follow" autocomplete="off"><kbd>/</kbd></label>
+      <div class="kinds" id="subchips"></div>
+      <div class="sift"><select id="subsort" aria-label="Order"><option value="recent">Latest first</option><option value="name">By name</option><option value="added">Recently added</option><option value="tag">By tag</option><option value="quiet">Quiet ones first</option></select><button id="addbtn" class="add"><span data-ic="plus"></span>Follow</button></div>
+    </header>
+    <div id="subindex" class="index"></div>
+    <footer><span class="meta" id="subcount"></span><span class="grow"></span><button id="editmany" title="Tags, notes and minimum lengths of everything in this list, one under the other"><span data-ic="lines"></span>Edit as a list</button></footer>
   </div>
   <div id="read">
     <div class="rtools">
@@ -192,6 +209,7 @@
       <button data-step="1" aria-label="Next" title="Next (→)"><span data-ic="right"></span></button>
     </div>
     <div id="scroll" tabindex="-1">
+      <div id="mine" hidden></div>
       <div class="sheet" id="sheet">
         <header id="head"></header>
         <div id="papers" hidden>
@@ -208,6 +226,55 @@
       <select id="ax_sort"><option value="submittedDate">newest</option><option value="lastUpdatedDate">last updated</option><option value="relevance">relevance</option></select>
       <button class="solid">Search arXiv</button><button type="button" id="ax_clear" class="link" hidden>Back to my papers</button>
     </form>
+        </div>
+        <form id="musicform" class="look" hidden>
+          <input id="musicq" placeholder="An album, an artist, a mood" aria-label="Search YouTube Music" autocomplete="off">
+          <select id="musicwhat" aria-label="What to look for"><option value="albums">Albums</option><option value="playlists">Playlists</option></select>
+          <button class="solid">Search</button>
+        </form>
+        <div id="adding" hidden>
+          <form id="addf" class="look">
+            <input id="addq" placeholder="Type or paste it here" aria-label="What to follow" autocomplete="off">
+            <select id="addkind" aria-label="Where it is"><option value="yt">YouTube</option><option value="tw">X</option><option value="rss">Blog or feed</option><option value="arxiv">arXiv</option></select>
+            <button class="solid">Look</button>
+          </form>
+          <p class="meta" id="addhint"></p>
+          <div id="results"></div>
+
+          <h2>Stay in step with your accounts</h2>
+          <p class="meta">Every refresh adds what you have newly subscribed to. Nothing is ever unfollowed by itself, and feedel only reads.</p>
+          <div class="way"><div><b>YouTube account</b><span class="meta" id="gstatus">…</span></div>
+            <button id="gconnect" class="solid">Connect</button><button id="gdisconnect" class="link" hidden>Disconnect</button></div>
+          <div class="way"><div><b>Browser session</b><span class="meta">Re-read your subscriptions from a browser where you are signed in. <span id="bstatus"></span></span></div>
+            <select id="syncbrowser" aria-label="Browser to read subscriptions from"><option value="">Off</option><option value="firefox">Firefox</option><option value="chrome">Chrome</option><option value="edge">Edge</option><option value="brave">Brave</option><option value="vivaldi">Vivaldi</option><option value="opera">Opera</option><option value="chromium">Chromium</option></select></div>
+          <div class="way"><div><b>X</b><span class="meta" id="xstatus"></span></div><button id="syncnow" class="link">Sync now</button></div>
+
+          <h2>Bring a list</h2>
+          <div class="drop" id="drop">
+            <input type="file" id="file" multiple accept=".csv,.opml,.xml,.js,.txt,.json" aria-label="Files to import">
+            <span>Drop files here, or click to choose them</span>
+          </div>
+          <textarea id="paste" rows="3" placeholder="…or paste one per line: links, @handles, channel names" aria-label="Entries to import, one per line"></textarea>
+          <div class="row">
+            <label class="meta">Bare names are <select id="importkind"><option value="yt">YouTube</option><option value="tw">X</option><option value="rss">Feeds</option><option value="arxiv">arXiv</option></select></label>
+            <button id="importbtn" class="solid">Import</button>
+            <span class="grow"></span>
+            <select id="browser" aria-label="Browser to import from"><option value="firefox">Firefox</option><option value="chrome">Chrome</option><option value="edge">Edge</option><option value="brave">Brave</option><option value="vivaldi">Vivaldi</option><option value="opera">Opera</option><option value="chromium">Chromium</option></select>
+            <button id="browserbtn" class="link">Import from it once</button>
+          </div>
+          <div id="importout" class="out" hidden></div>
+          <details class="where"><summary>Where to get the file</summary>
+            <p><b>YouTube.</b> <a href="https://takeout.google.com/" target="_blank" rel="noopener">Google Takeout</a>: deselect all, tick “YouTube and YouTube Music”, then under “all YouTube data included” keep only <i>subscriptions</i>. Export, and drop <code>subscriptions.csv</code> here.</p>
+            <p><b>X.</b> Your archive's <code>data/following.js</code>, or a list of handles.</p>
+            <p><b>Blogs.</b> Site or feed links, or an OPML export from another reader.</p>
+            <p><b>arXiv.</b> Categories like <code>math.PR</code>, authors as <code>au:Name Surname</code>.</p>
+          </details>
+
+          <div id="unfpanel" hidden>
+            <h2>Unfollowed before <span id="unfcount"></span></h2>
+            <p class="meta">Syncs and imports leave these alone. Follow one again, or forget it so a later import may add it.</p>
+            <div id="unf"></div>
+          </div>
         </div>
         <div id="list"></div>
       </div>
@@ -274,12 +341,6 @@
   </div>
 </section>
 
-<section id="view-source" hidden>
-  <div class="bar"><button id="srcback" class="link">← back</button><span class="grow"></span><span class="meta" id="srcmeta"></span></div>
-  <div id="srchead" class="panel"></div>
-  <div id="srclist"></div>
-</section>
-
 <section id="view-messages" hidden>
   <div class="stabs mtabs">
     <button data-mt="claude">✦ Claude<span class="cnt" id="mcnt-claude"></span></button>
@@ -302,92 +363,6 @@
   <div id="msglist"></div>
 </section>
 
-<section id="view-library" hidden>
-  <div class="bar">
-    <div class="chips" id="libchips"></div>
-    <span class="grow"></span>
-    <input id="libsearch" placeholder="search saved items" autocomplete="off">
-    <button id="musicbtn" class="link">+ music</button>
-  </div>
-  <form id="musicform" class="row toolbar" hidden>
-    <select id="musicwhat"><option value="albums">albums</option><option value="playlists">playlists</option></select>
-    <input id="musicq" placeholder="on YouTube Music: an album, an artist, a mood" autocomplete="off">
-    <button class="solid">search</button>
-  </form>
-  <p class="meta">what you set aside. give things a tag or a note so you can find them again; nothing here expires.</p>
-  <div id="liblist"></div>
-</section>
-
-<section id="view-following" hidden>
-  <div class="panel">
-    <h2>follow something</h2>
-    <form id="addf" class="row">
-      <input id="addq" placeholder="a channel name, @handle or link" autocomplete="off">
-      <select id="addkind">
-        <option value="yt">YouTube</option><option value="tw">X / Twitter</option>
-        <option value="rss">Substack / RSS</option><option value="arxiv">arXiv</option>
-      </select>
-      <button class="solid">go</button>
-    </form>
-    <p class="meta" id="addhint"></p>
-    <div id="results"></div>
-  </div>
-
-  <div class="panel">
-    <h2>keep in sync with your accounts</h2>
-    <p class="meta">Once connected, every refresh adds whatever you have newly subscribed to. Nothing is ever unfollowed automatically, and the app only reads.</p>
-    <div class="row sync"><b>YouTube account</b><span class="meta" id="gstatus">…</span><span class="grow"></span>
-      <button id="gconnect" class="solid">connect Google account</button><button id="gdisconnect" class="link" hidden>disconnect</button></div>
-    <div class="row sync"><b>Browser session</b><span class="meta">re-read subscriptions from</span>
-      <select id="syncbrowser"><option value="">off</option><option>firefox</option><option>chrome</option><option>edge</option><option>brave</option><option>vivaldi</option><option>opera</option><option>chromium</option></select>
-      <span class="meta" id="bstatus"></span></div>
-    <div class="row sync"><b>X</b><span class="meta" id="xstatus">drop your archive's following.js below; ids are resolved to handles in the background</span></div>
-    <div class="row"><button id="syncnow" class="link">sync now</button></div>
-  </div>
-
-  <div class="panel">
-    <h2>import</h2>
-    <p class="meta">
-      <b>YouTube:</b> <a href="https://takeout.google.com/" target="_blank" rel="noopener">Google Takeout</a> → deselect all → tick
-      “YouTube and YouTube Music” → “all YouTube data included” → keep only <i>subscriptions</i> → export, then drop <code>subscriptions.csv</code> here.
-      OPML files and plain lists work too: one entry per line, links, @handles, channel ids or channel names as they appear on YouTube.<br>
-      <b>X:</b> your archive's <code>data/following.js</code>, or handles.
-      <b>Substack / RSS:</b> site or feed links, or an OPML export from another reader.
-      <b>arXiv:</b> categories like <code>math.PR</code>, authors as <code>au:Name Surname</code>.
-    </p>
-    <div class="drop" id="drop">
-      <input type="file" id="file" multiple accept=".csv,.opml,.xml,.js,.txt,.json">
-      <span>drop files here or click to choose</span>
-    </div>
-    <textarea id="paste" rows="4" placeholder="…or paste entries, one per line"></textarea>
-    <div class="row">
-      <label class="meta">bare names and @handles are
-        <select id="importkind"><option value="yt">YouTube</option><option value="tw">X</option><option value="rss">RSS</option><option value="arxiv">arXiv</option></select>
-      </label>
-      <button id="importbtn" class="solid">import</button>
-      <span class="grow"></span>
-      <span class="meta">signed in to YouTube in a browser?</span>
-      <select id="browser"><option>firefox</option><option>chrome</option><option>edge</option><option>brave</option><option>vivaldi</option><option>opera</option><option>chromium</option></select>
-      <button id="browserbtn" class="link">pull subscriptions from it</button>
-    </div>
-    <div id="importout" class="out" hidden></div>
-  </div>
-
-  <div class="panel">
-    <h2>following <span class="meta" id="subcount"></span></h2>
-    <div class="row">
-      <input id="subfilter" placeholder="filter by name, handle or tag" autocomplete="off">
-      <select id="subsort"><option value="kind">by kind</option><option value="name">by name</option><option value="added">recently added</option><option value="tag">by tag</option></select>
-    </div>
-    <div id="subs"></div>
-  </div>
-
-  <div class="panel" id="unfpanel" hidden>
-    <h2>previously unfollowed <span class="meta" id="unfcount"></span></h2>
-    <p class="meta">An unfollow is remembered: syncs and imports leave these alone instead of adding them back. Follow again when you change your mind, or forget one so a future import may add it.</p>
-    <div id="unf"></div>
-  </div>
-</section>
 </main>
 </div>
 <div id="msg"></div>

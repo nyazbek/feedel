@@ -12,6 +12,7 @@ const ANNOUNCE_RANK = { new: 0, cross: 1, replace: 2 };
 let kwre = null;  // the keyword watches, as one regex, rebuilt at each render
 let curId = null, curIndex = -1;  // the item the keyboard is on
 const SNAP_KEYS = ['kind', 'id', 'cid', 'title', 'author', 'authors', 'ts', 'updated', 'dur', 'tags', 'desc', 'link', 'pdf', 'cats', 'primary', 'by', 'comment', 'announce_date', 'announce_type', 'replaced', 'thread', 'thread_ids', 'thread_started', 'photos', 'video', 'mp4', 'thumb', 'year', 'release', 'music', 'count'];
+const onDesk = () => view === 'feed' || view === 'library' || view === 'following';  // an index to the left, what you open to the right
 let libKind = 'all', libTag = null;
 let data = null, subs = null;
 let loadSig = '', refreshPoll = null, refreshPolls = 0;  // while the server is refreshing, the feed is re-read every 3 s
@@ -177,15 +178,17 @@ function render() {
   captureDrafts();
   kwre = kwRegex();
   document.body.dataset.view = view;
+  document.body.classList.toggle('desk', onDesk());
   document.querySelectorAll('.views button').forEach(b => b.classList.toggle('on', b.dataset.v === view));
-  ['feed', 'talk', 'library', 'following', 'source', 'friends', 'messages'].forEach(v => $('#view-' + v).hidden = v !== view);
+  ['talk', 'friends', 'messages'].forEach(v => $('#view-' + v).hidden = v !== view);
+  $('#desk').hidden = !onDesk();
+  document.querySelectorAll('.pane').forEach(p => { p.hidden = p.dataset.for !== view; });
   if (!data) return;
   if (view === 'feed') renderFeed();
   else if (view === 'talk') renderTalk();
   else if (view === 'friends') renderFriends();
   else if (view === 'messages') renderMessages();
   else if (view === 'library') renderLibrary();
-  else if (view === 'source') { if (src) renderSource(); }
   else renderSubs();
   restoreThreads();
   restoreInspire();
@@ -399,10 +402,10 @@ const opened = new Map();  // article id → {more: [which texts], inthread, abs
 function ownTexts(a) { return [...a.querySelectorAll('.tweet, .desc, .ctxt')].filter(t => !t.closest('.twthread, .thread')); }
 function captureOpen() {
   document.querySelectorAll('article[data-id]').forEach(a => {
-    const id = a.dataset.id, box = a.querySelector('.twthread'), tw = twOpen.get(id);
+    const lone = a.classList.contains('lone'), id = a.dataset.id, box = a.querySelector('.twthread'), tw = twOpen.get(id);
     if (box && tw) tw.box = box;
     const more = ownTexts(a).map((t, n) => t.classList.contains('open') ? n : -1).filter(n => n >= 0);
-    const inthread = !!a.querySelector('.inthread.open'), abs = !!a.querySelector('.abs:not([hidden])');
+    const inthread = !!a.querySelector('.inthread.open'), abs = !lone && !!a.querySelector('.abs:not([hidden])');
     if (more.length || inthread || abs) opened.set(id, { more, inthread, abs }); else opened.delete(id);
   });
 }
@@ -476,41 +479,6 @@ function cancelEdit(btn) {
   if (t && box) { t.edit = null; mountThread(host, t, box.querySelector('[data-reply]')?.value || ''); }
 }
 
-/* ------------------------------------------------------------ source pages */
-
-let src = null;
-async function openSource(kind, id) {
-  view = 'source'; src = null; render();
-  $('#srchead').innerHTML = '<span class="meta">fetching…</span>'; $('#srclist').innerHTML = ''; $('#srcmeta').textContent = '';
-  location.hash = 'source/' + kind + '/' + encodeURIComponent(id);
-  try { src = await api('/api/source?' + new URLSearchParams({ kind, id })); renderSource(); }
-  catch (e) { $('#srchead').innerHTML = `<span class="warn">${esc(e.message)}</span>`; }
-}
-function renderSource() {
-  const s = src.sub, f = src.followed, k = s.kind;
-  const av = s.avatar ? `<img class="av" src="/img?u=${encodeURIComponent(s.avatar)}" alt="">` : `<div class="av"></div>`;
-  const handle = k === 'tw' ? '@' + s.id : k === 'rss' ? (s.site || '').replace(/^https?:\/\//, '') : k === 'arxiv' ? (s.qtype || '') : (s.handle || '');
-  const fields = f ? `<div class="fields">
-      <label>tags <input class="tags" data-k="tags" value="${esc((s.tags || []).join(', '))}" placeholder="math, cooking"></label>
-      ${k === 'yt' ? `<label>min <input class="mm" data-k="min_minutes" type="number" min="0" value="${s.min_minutes ?? ''}" placeholder="–"> min</label>` : ''}
-      <label>why <input class="note" data-k="note" value="${esc(s.note || '')}" placeholder="why do I follow this?"></label></div>` : '';
-  $('#srchead').innerHTML = `<div class="srchead person" data-kind="${k}" data-id="${esc(s.id)}">${av}<div>
-    <h2>${esc(s.name || handle)} <span class="meta">${esc(handle)} · ${KIND_LABEL[k]}</span></h2>
-    ${s.error ? `<div class="warn">last fetch failed: ${esc(s.error)}</div>` : ''}
-    <div class="row">${f ? `<button class="link" data-a="mute">${s.muted ? 'unmute' : 'mute'}</button><button class="link" data-a="unfollow">unfollow</button>` : `<button class="solid" data-a="src-follow">follow</button>`}
-      ${s.muted ? '<span class="meta">muted: followed, but hidden from the feed</span>' : ''}</div>${fields}</div></div>`;
-  $('#srcmeta').textContent = `${src.count} item${src.count === 1 ? '' : 's'}${f ? '' : ' · not followed'}`;
-  $('#srclist').innerHTML = (src.items.length ? src.items.map(article).join('') : '<div class="empty">nothing fetched yet</div>')
-    + (k === 'yt' && src.more !== false ? `<div class="loadmore"><button id="srcmore" class="link">load more · older videos of this channel</button></div>` : '');
-}
-
-function kindChips(active, counts, extraTags, activeTag, prefix) {
-  const chips = prefix === 'lib' ? [`<button data-${prefix}f="all" class="${active === 'all' ? 'on' : ''}">all</button>`] : [];
-  for (const k of ['yt', 'tw', 'rss', 'arxiv', 'ig', 'playlist', 'album']) if (counts[k]) chips.push(`<button data-${prefix}f="${k}" class="${active === k ? 'on' : ''}">${KIND_LABEL[k]}</button>`);
-  if (prefix !== '') chips.push(...extraTags.map(t => `<button data-${prefix}tag="${esc(t)}" class="tag ${activeTag === t ? 'on' : ''}">${esc(t)}</button>`));
-  return chips.join('');
-}
-
 /* What the feed shows. To the left, an index: each day is a few rows, a video or a post each, and the day's posts from
    X and its arXiv listing as one row apiece. To the right, what you open: #list holds it, always as <article>s, so
    everything that works on an item (marks, threads, discussions, INSPIRE…) works there. */
@@ -520,6 +488,8 @@ const ICON = {
   search: '<circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/>', refresh: '<path d="M19 12a7 7 0 1 1-2.200-5.100M19 4v4h-4"/>', plus: '<path d="M12 5v14M5 12h14"/>', list: '<path d="M4 5h16v14H4zM10 5v14"/>', left: '<path d="M14.500 5.500L8 12l6.500 6.500"/>', right: '<path d="M9.500 5.500L16 12l-6.500 6.500"/>', lines: '<path d="M5 7h14M5 12h14M5 17h8"/>',
   feed: '<path d="M5 6h14M5 12h9M5 18h4"/>', talk: '<path d="M4 5h11v8H9l-3 3v-3H4zM18 9h2v8h-2v3l-3-3h-4"/>', library: '<path d="M6.500 4h11v16L12 15.800 6.500 20z"/>', following: '<circle cx="12" cy="12" r="7.500"/><circle cx="12" cy="12" r="2.500"/>', friends: '<circle cx="9" cy="9" r="3.500"/><path d="M3 19c.5-3.500 3-5 6-5s5.500 1.500 6 5M15.500 5.800a3.500 3.500 0 0 1 0 6.400M17.500 14.500c2 .6 3.200 2 3.500 4.500"/>', messages: '<path d="M4 6h16v12H4zM4 7l8 6 8-6"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M12 4v3M12 17v3M4 12h3M17 12h3M6.300 6.300l2.100 2.100M15.600 15.600l2.100 2.100M17.700 6.300l-2.100 2.100M8.400 15.600l-2.100 2.100"/>', auto: '<circle cx="12" cy="12" r="7.500"/><path d="M12 4.500a7.500 7.500 0 0 1 0 15z" fill="currentColor"/>', light: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2.500M12 18.500V21M3 12h2.500M18.500 12H21M5.600 5.600l1.800 1.800M16.600 16.600l1.800 1.800M18.400 5.600l-1.800 1.800M7.400 16.600l-1.800 1.800"/>', dark: '<path d="M19 14.500A7.500 7.500 0 0 1 9.500 5a7.500 7.500 0 1 0 9.500 9.500z"/>',
+  tw: '<path d="M5 5h14v10H11l-4 4v-4H5z"/>', arxiv: '<path d="M5 19L12 5l7 14M8 13.500h8"/>', album: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/>', ig: '<rect x="7" y="4" width="10" height="16" rx="2.500"/><path d="M10.800 9.800v4.400l3.400-2.200z" fill="currentColor"/>',
+  pen: '<path d="M5 19l1-4L16 5l3 3L9 18z"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>', mute: '<path d="M4 9.500h3.500L12 5.500v13l-4.500-4H4zM16 9.500l5 5M21 9.500l-5 5"/>',
   yt: '<rect x="3.500" y="6" width="17" height="12" rx="3"/><path d="M10.500 9.500v5l4-2.500z" fill="currentColor"/>', rss: '<path d="M6 4h12v16H6zM9 8h6M9 12h6M9 16h3"/>',
 };
 const ic = n => `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n] || ''}</svg>`;
@@ -543,7 +513,7 @@ function typeset(root) {  // formulas in the titles and abstracts of papers; wit
   });
 }
 
-let entries = [], openE = null, curEntry = null, filterKey = '', indexSig = '', readSig = '', readKey = '', behind = [];
+let entries = [], openE = null, curEntry = null, filterKey = '', readSig = '', mineSig = '', readKey = '', behind = [];
 const wide = new Set();  // sections of a sheet shown whole
 const itemDay = i => i.kind === 'arxiv' ? listDay(i) : isoDay(i.ts);
 const dayTs = day => { const [y, m, d] = day.split('-').map(Number); return new Date(y, m - 1, d, 12).getTime() / 1000; };
@@ -616,30 +586,39 @@ function drawIndex() {
   if (q && (kindFilter === 'all' || kindFilter === 'yt')) h += `<div class="tail">Not in what you follow? Ask YouTube for “${esc(q)}”: <button class="link" data-a="yt-search">videos</button> <button class="link" data-a="yt-search" data-what="playlists">playlists</button></div>`;
   else if (!q && behind.length) h += `<div class="tail"><button id="loadmore" class="link">Load older days</button></div>`;
   else if (!q && n && data.counts.yt && (kindFilter === 'all' || kindFilter === 'yt')) h += `<div class="tail"><button id="ytolder" class="link">Older videos from your channels</button></div>`;
-  const X = $('#index'), sig = ageless(h);
-  if (sig !== indexSig) { const at = X.scrollTop; X.innerHTML = h; X.scrollTop = at; indexSig = sig; }
+  paintIndex('#index', h);
   markCurrent();
 }
+const indexSig = {};
+function paintIndex(at, h) {  // drawn anew only when something in it changed, and where you had scrolled it
+  const X = $(at), sig = ageless(h);
+  if (sig !== indexSig[at]) { const y = X.scrollTop; X.innerHTML = h; X.scrollTop = y; indexSig[at] = sig; }
+}
 function markCurrent(scroll) {
-  const here = !ytResults && !axResults ? curEntry : null;
-  document.querySelectorAll('#index .it').forEach(x => { const on = x.dataset.e === here; x.classList.toggle('cur', on); if (on) { x.setAttribute('aria-current', 'true'); if (scroll) x.scrollIntoView({ block: 'nearest' }); } else x.removeAttribute('aria-current'); });
+  const [pane, attr, here] = view === 'library' ? ['#libindex', 'kept', libOpen] : view === 'following' ? ['#subindex', 'src', subOpen] : ['#index', 'e', !ytResults && !axResults ? curEntry : null];
+  document.querySelectorAll(pane + ' .it').forEach(x => { const on = x.dataset[attr] === here; x.classList.toggle('cur', on); if (on) { x.setAttribute('aria-current', 'true'); if (scroll) x.scrollIntoView({ block: 'nearest' }); } else x.removeAttribute('aria-current'); });
 }
 
 /* the reader */
 const actBtn = (a, label, icon, on) => `<button data-a="${a}"${on === undefined ? '' : ` aria-pressed="${on}"`} title="${label}">${ic(icon || a)}<span>${label}</span></button>`;
 function readActs() {
+  if (view === 'library') return savedItems[libOpen] ? itemActs(savedItems[libOpen]) : '';
+  if (view === 'following') return subActs();
   if (ytResults || axResults) return `<button data-a="${ytResults ? 'yt-clear' : 'ax-clear'}">${ic('left')}<span>Back to your feed</span></button>`;
   const e = openE; if (!e) return '';
   if (e.sheet) return e.day ? (unseen(shownItems()) ? actBtn('allseen', 'Mark all seen', 'seen') : '') + `<button id="compact" aria-pressed="${document.body.classList.contains('compact')}" title="Titles and a couple of lines; x opens the current one">${ic('lines')}<span>Compact</span></button>` : '';
-  const i = e.items[0], sv = saved.has(i.id), sn = seen.has(i.id);
-  const first = i.kind === 'yt' ? actBtn('play', 'Play') + actBtn('dl', 'Download') : `<a href="${esc(i.link)}" target="_blank" rel="noopener" title="Open it in your browser">${ic('ext')}<span>Open</span></a>`;
-  return first + actBtn('save', sv ? 'Saved' : 'Save', 'save', sv) + actBtn('seen', sn ? 'Seen' : 'Mark seen', 'seen', sn) + actBtn('share', 'Share') + actBtn('copy', 'Copy link') + (i.kind === 'rss' ? actBtn('claude', 'Take to Claude') : '');
+  return itemActs(e.items[0]);
+}
+function itemActs(i) {  // what can be done with the one item the reader holds
+  const sv = saved.has(i.id), sn = seen.has(i.id), list = i.kind === 'album' || i.kind === 'playlist', out = (href, label) => `<a href="${esc(href)}" target="_blank" rel="noopener" title="Open it in your browser">${ic('ext')}<span>${label}</span></a>`;
+  const first = i.kind === 'yt' ? actBtn('play', 'Play') + actBtn('dl', 'Download') : list ? actBtn('playlist', 'Play all', 'play') : i.kind === 'arxiv' ? out(i.pdf || i.link, 'PDF') + out(i.link, 'On arXiv').replace('<a ', '<a data-k="abs" ') : (i.video ? actBtn('playurl', 'Play', 'play') + actBtn('dlurl', 'Download', 'dl') : '') + out(i.link, 'Open');
+  return first + actBtn('save', sv ? 'Saved' : 'Save', 'save', sv) + (list || view === 'library' ? '' : actBtn('seen', sn ? 'Seen' : 'Mark seen', 'seen', sn)) + actBtn('share', 'Share') + actBtn('copy', 'Copy link') + (['rss', 'arxiv', 'tw'].includes(i.kind) ? actBtn('claude', 'Take to Claude') : '');
 }
 function readArticle(i) {  // one video or one post, on its own sheet; the empty .acts is where threads and forms open
   const tags = (i.tags || []).map(t => `<span class="tag">${esc(t)}</span>`).join(''), w = writer(i), who = i.kind === 'rss' && i.by && i.by !== w ? `<b>${esc(i.by)}</b>, ` : '';
   const by = `<p class="by">${who}${srcBtn({ ...i, author: w })}, ${agoS(i.ts)} ago${tags}</p>`, text = (i.desc || '').split(/\n+/).filter(Boolean).map(p => `<p>${linkify(p)}</p>`).join('');
   const poster = i.kind !== 'yt' ? '' : `<button class="poster${data.settings.hide_thumbnails ? ' bare' : ''}" data-a="play">${data.settings.hide_thumbnails ? '' : `<img src="/img?u=${encodeURIComponent(`https://i.ytimg.com/vi/${i.id}/maxresdefault.jpg`)}" data-small="/thumb/${esc(i.id)}" alt="">`}<span>${ic('play')}Play${i.dur != null ? ', ' + dur(i.dur) : ''}</span></button>`;
-  return `<article class="one ${i.kind}" data-id="${esc(i.id)}"><div>${poster}<h1>${esc(calm(i.title))}</h1>${by}<div class="rd">${text}</div>${i.kind === 'rss' ? `<a class="rest" href="${esc(i.link)}" target="_blank" rel="noopener">Read it on the site ${ic('ext')}</a>` : ''}${discLine(i)}<div class="acts"></div></div></article>`;
+  return `<article class="one unfolded ${i.kind}" data-id="${esc(i.id)}"><div>${poster}<h1>${esc(calm(i.title))}</h1>${by}<div class="rd">${text}</div>${i.kind === 'rss' ? `<a class="rest" href="${esc(i.link)}" target="_blank" rel="noopener">Read it on the site ${ic('ext')}</a>` : ''}${discLine(i)}<div class="acts"></div></div></article>`;
 }
 function paperOrder(items) {  // within a listing: your keywords first, then as arXiv lists them
   return items.map((i, n) => ({ i, n, d: listDay(i), kw: kwHits(i).length ? 0 : 1, r: ANNOUNCE_RANK[i.announce_type] ?? 0 }))
@@ -672,7 +651,9 @@ function recArticle(c) {
   const disc = `<div class="disc"><button data-a="disc" data-topic="${esc(c.topic)}" data-stream="${esc(c.stream)}">${threads.has('id:' + it.id) ? 'close' : 'open'} discussion</button></div>`;
   return article(it).replace(/<div class="(rec|disc)">[\s\S]*?<\/div>(?=<\/div><\/article>)/g, '').replace('</div></article>', lines + disc + '</div></article>');
 }
-function readView() {  // {kind, head, rows, one, papers, after, key}: what the reader holds now
+function readView() {  // {kind, head, rows, one, papers, after, key…}: what the reader holds now
+  if (view === 'library') return libView();
+  if (view === 'following') return subView();
   const e = openE, head = (t, s) => `<h1>${t}</h1><p class="sub">${s}</p>`;
   if (axResults) return { key: 'ax', kind: 'arxiv', papers: true, head: head(plural(axResults.length, 'result'), 'From all of arXiv, not only what you follow'), rows: axResults.length ? axResults.map(article) : ['<div class="empty">arXiv found nothing for that.</div>'], after: '' };
   if (ytResults) return { key: 'yt', kind: 'yt', pile: true, head: head(esc(cap(ytResults.what)), `From YouTube, for “${esc(feedQuery)}”. <button class="link" data-a="yt-search" data-what="${ytResults.what === 'videos' ? 'playlists' : 'videos'}">Look for ${ytResults.what === 'videos' ? 'playlists' : 'videos'}</button>`), rows: ytResults.length ? ytResults.map(article) : ['<div class="empty">YouTube found nothing for that.</div>'], after: '' };
@@ -693,10 +674,20 @@ function readView() {  // {kind, head, rows, one, papers, after, key}: what the 
 // stays where it is on the screen.
 const SLICE = 100;
 let drawing = 0;
+function drawMine(V, same) {  // your note and tags: over a saved item, and inside the page of a source
+  const M = $('#mine'), h = V && V.mine || ''; M.hidden = !h;
+  if (h === mineSig || (same && M.contains(document.activeElement))) return;
+  mineSig = h; M.innerHTML = h;
+  if (view === 'following') { M.className = 'keep in'; $('#head').after(M); } else { M.className = 'keep' + (V && V.kind === 'yt' ? ' narrow' : ''); $('#sheet').before(M); }
+}
 function drawReader() {
   const V = readView(), R = $('#read'), S = $('#scroll'), L = $('#list');
+  if (V) V.key = view + ' ' + V.key;
   $('#ract').innerHTML = readActs();
-  if (!V) { readSig = readKey = ''; R.dataset.kind = ''; $('#papers').hidden = true; $('#head').innerHTML = $('#after').innerHTML = ''; $('#sheet').className = 'sheet nothing'; L.innerHTML = data.last_refresh && !feedQuery && !tagFilter && Object.values(data.counts).some(Boolean) ? '<b>That’s all of it.</b><p>Nothing else shows up until you refresh.</p>' : ''; return; }
+  document.querySelectorAll('.rtools [data-step]').forEach(b => { b.hidden = !!V && V.key.includes(' +'); });
+  drawMine(V, !!V && V.key === readKey);
+  $('#musicform').hidden = !(V && V.music); $('#adding').hidden = !(V && V.adding);
+  if (!V) { readSig = readKey = ''; R.dataset.kind = ''; $('#papers').hidden = true; $('#head').innerHTML = $('#after').innerHTML = ''; $('#sheet').className = 'sheet nothing'; L.innerHTML = view === 'library' ? (keptItems().length ? '' : '<b>Nothing kept yet.</b><p>What you save stays here, with your note, after it has left the feed.</p>') : view === 'following' ? '<b>Pick someone.</b><p>Their latest, and why you follow them.</p>' : data.last_refresh && !feedQuery && !tagFilter && Object.values(data.counts).some(Boolean) ? '<b>That’s all of it.</b><p>Nothing else shows up until you refresh.</p>' : ''; return; }
   $('#papers').hidden = !V.papers; $('#ax_clear').hidden = !axResults;
   document.querySelectorAll('#windows button').forEach(b => b.setAttribute('aria-pressed', !axResults && +b.dataset.w === paperWindow));
   document.querySelectorAll('#ptypes button').forEach(b => b.setAttribute('aria-pressed', !!paperTypes[b.dataset.pt]));
@@ -704,10 +695,11 @@ function drawReader() {
   const same = V.key === readKey, sig = ageless([V.head, ...V.rows, V.after].join('\n'));
   if (same && sig === readSig) return;
   if (same && [...L.querySelectorAll('.share textarea')].some(t => t.value.trim())) return;  // a note half written: the list can wait
+  if (same && L.contains(document.activeElement) && document.activeElement.closest('.fields')) return;  // so can the one you are editing
   let hold = null;
   if (same && S.scrollTop > 0) { const top = S.getBoundingClientRect().top, a = [...L.querySelectorAll('article[data-id]')].find(x => x.getBoundingClientRect().bottom > top); if (a) hold = { id: a.dataset.id, y: a.getBoundingClientRect().top }; }
   readSig = sig; readKey = V.key; drawing++;
-  R.dataset.kind = V.kind; $('#sheet').className = `sheet ${V.kind} ${V.one ? 'single' : 'pile'}`;
+  R.dataset.kind = V.kind; $('#sheet').className = `sheet ${V.kind} ${V.one && !V.lone ? 'single' : 'pile'}${V.lone ? ' alone' : ''}${V.tiles ? ' tiles' : ''}`;
   $('#head').innerHTML = V.head; $('#after').innerHTML = V.after; $('#after').className = V.kind === 'yt' && V.one ? 'narrow' : '';
   const mineNow = drawing; let n = V.rows.length > 2 * SLICE && !hold ? SLICE : V.rows.length;
   L.innerHTML = V.rows.slice(0, n).join('');
@@ -716,7 +708,7 @@ function drawReader() {
   if (!same) S.scrollTop = 0;
   else if (hold) { const a = L.querySelector(`article[data-id="${CSS.escape(hold.id)}"]`); if (a) S.scrollTop += a.getBoundingClientRect().top - hold.y; }
   const next = () => {
-    if (mineNow !== drawing || view !== 'feed') return;  // drawn anew since, or gone elsewhere
+    if (mineNow !== drawing || !onDesk()) return;  // drawn anew since, or gone elsewhere
     L.insertAdjacentHTML('beforeend', V.rows.slice(n, n += SLICE).join(''));
     if (n < V.rows.length) setTimeout(next, 0); else done();
   };
@@ -749,6 +741,14 @@ function openEntry(id, { first, to, still } = {}) {
 function stepEntry(d) {
   const n = entries.findIndex(e => e.id === curEntry), to = entries[Math.max(0, Math.min(entries.length - 1, n + d))];
   if (to && (to.id !== curEntry || ytResults || axResults)) openEntry(to.id, { first: d > 0 });
+}
+function step(d) {  // along whichever list is to the left
+  if (view === 'feed') { stepEntry(d); return; }
+  const lib = view === 'library', l = lib ? libRows.map(i => i.id) : subRows, now = lib ? libOpen : subOpen;
+  if (!l.length || (now || '').startsWith('+')) return;
+  const n = l.indexOf(now), to = l[n < 0 ? 0 : Math.max(0, Math.min(l.length - 1, n + d))];
+  if (to === now) return;
+  if (lib) openKept(to); else openSource(...splitKey(to), true);
 }
 function goTo(id) { const e = entries.find(x => x.items.some(i => i.id === id)); if (e) openEntry(e.id, { to: e.sheet ? id : null }); else { const i = findItem(id); if (!i) return; entries.push({ id, kind: i.kind, items: [i], day: itemDay(i) }); openEntry(id); entries.pop(); } }
 function openAxForm(on) { $('#axsearch').hidden = !on; $('#ax_open').setAttribute('aria-expanded', on); }
@@ -830,7 +830,7 @@ function article(i) {
     const threadBtn = `<button data-a="twthread" class="${i.convo || i.reply_to || rp ? '' : 'sec'}">${i.thread ? 'replies' : 'thread'}</button>`;
     const inthread = i.thread ? `<div class="inthread"><button class="link" data-a="inthread">▸ the thread goes on: ${i.thread.length} more post${i.thread.length === 1 ? '' : 's'}</button><div class="inposts">${i.thread.map((p, k) => twPost({ ...p, user: me, name: (i.author || '').replace(/^@/, ''), text: (p.title || '').replace(/^R to @\w+: /, ''), links: p.links }, 'after', `${k + 2}/`)).join('')}</div></div>` : '';
     const long = (i.title || '').length > 420;
-    return `<article class="${cls}${thumb ? ' withthumb' : ''}" data-id="${esc(i.id)}">${view === 'feed' && !thumb ? face(i.author) : thumb}<div>
+    return `<article class="${cls}${thumb ? ' withthumb' : ''}" data-id="${esc(i.id)}">${onDesk() && !thumb ? face(i.author) : thumb}<div>
       <div class="by">${srcBtn(i)} · ${i.thread ? `a thread of ${i.thread.length + 1} posts · started ${agoS(i.thread_started)} ago · last ${agoS(i.ts)} ago` : agoS(i.ts) + ' ago'}${tags}</div>${context}
       <div class="tweet${long ? ' long' : ''}">${text}</div>${long ? '<button class="more" data-a="more">more</button>' : ''}${photos(i.photos)}${inthread}
       <div class="acts">${foldBtn}${playBtns}${threadBtn}${i.cid === 'inbox' ? `<a href="${esc(i.link)}" target="_blank" rel="noopener" class="faint">open ↗</a>` : ''}${saveBtn}${seenBtn}</div>${discLine(i)}</div></article>`;
@@ -851,7 +851,7 @@ function article(i) {
     return `<article class="${i.kind}${i.music || i.kind === 'album' ? ' square' : ''}${thumb ? ' withthumb' : ''}${fold ? ' ' + fold : ''}" data-id="${esc(i.id)}">${thumb}<div>
       <p class="t">${esc(i.music || i.kind === 'album' ? i.title : calm(i.title))}</p>
       <div class="by">${[i.author, ...what].filter(Boolean).map(esc).join(' · ')}</div>
-      <div class="acts"><button data-a="playlist">▶ Play all</button><button data-a="contents">${contentsOpen.has(i.id) ? 'close the list' : "what's in it"}</button>${saveBtn}</div>
+      <div class="acts"><button data-a="playlist">▶ Play all</button><button data-a="contents">${contentsOpen.has(i.id) ? 'Close the list' : "What's in it"}</button>${saveBtn}</div>
       <div class="contents">${contentsOpen.get(i.id) || ''}</div>${discLine(i)}</div></article>`;
   }
   if (i.kind === 'rss') {
@@ -874,7 +874,7 @@ function article(i) {
     const kw = kwHits(i);
     const insp = inspireCache[i.id];
     return `<article class="${cls}" data-id="${esc(i.id)}"><div>
-      <p class="t">${view === 'feed' ? `<button data-a="abs">${hl(untex(i.title))}</button>` : `<a href="${esc(i.link)}" target="_blank" rel="noopener">${hl(untex(i.title))}</a>`}</p>
+      <p class="t">${view !== 'library' ? `<button data-a="abs">${hl(untex(i.title))}</button>` : `<a href="${esc(i.link)}" target="_blank" rel="noopener">${hl(untex(i.title))}</a>`}</p>
       <div class="authors">${authors}</div>
       <div class="by">${dateStr(i.ts)}${atype}${replaced}${cats}${tags}${i.comment ? ` · <span class="cats">${esc(i.comment)}</span>` : ''}<span class="insp" data-insp="${esc(i.id)}">${insp ? inspLine(insp) : ''}</span>${kw.length ? `<span class="kw">${esc(kw.join(', '))}</span>` : ''}</div>
       <div class="abs" hidden>${i.desc ? hl(untex(i.desc)) : '<span class="meta">no abstract was fetched for this one; abs ↗ has it</span>'}</div>
@@ -888,23 +888,23 @@ function article(i) {
 const contentsOpen = new Map();  // article id → its HTML
 async function toggleContents(art, b) {
   const id = art.dataset.id, box = art.querySelector('.contents');
-  if (contentsOpen.has(id)) { contentsOpen.delete(id); box.innerHTML = ''; b.textContent = "what's in it"; return; }
-  b.disabled = true; b.textContent = 'asking YouTube…';
+  if (contentsOpen.has(id)) { contentsOpen.delete(id); box.innerHTML = ''; b.textContent = "What's in it"; return; }
+  b.disabled = true; b.textContent = 'Asking YouTube…';
   let vs;
   try { vs = await api('/api/yt/playlist?url=' + encodeURIComponent(id)); }
-  catch (e) { toast(e.message, 5000); b.disabled = false; b.textContent = "what's in it"; return; }
+  catch (e) { toast(e.message, 5000); b.disabled = false; b.textContent = "What's in it"; return; }
   const it = findItem(id) || {}, rest = (it.count || 0) - vs.length;
   contentsOpen.set(id, vs.map((v, n) => `<div class="track"><span class="n">${n + 1}</span><button data-a="track" data-vid="${esc(v.id)}" title="play this one">${esc(v.title)}</button><span class="meta">${[v.author !== it.author && v.author, v.dur != null && clock(v.dur)].filter(Boolean).map(esc).join(' · ')}</span></div>`).join('')
     + (vs.length >= 100 && rest > 0 ? `<div class="meta">and ${rest} more, which “play all” plays too</div>` : ''));
   const now = [...document.querySelectorAll('article')].find(a => a.dataset.id === id && a.querySelector('.contents'));  // the list may have been drawn anew meanwhile
-  if (now) { now.querySelector('.contents').innerHTML = contentsOpen.get(id); const l = now.querySelector('[data-a=contents]'); l.disabled = false; l.textContent = 'close the list'; }
+  if (now) { now.querySelector('.contents').innerHTML = contentsOpen.get(id); const l = now.querySelector('[data-a=contents]'); l.disabled = false; l.textContent = 'Close the list'; }
 }
 function clock(s) { const p = n => String(n).padStart(2, '0'), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ':' + p(m) : m) + ':' + p(Math.floor(s % 60)); }
 function markShown(id) {  // in the feed a mark changes the item, its row and the counts, not the lists
   const sn = seen.has(id), sv = saved.has(id);
   document.querySelectorAll(`#list article[data-id="${CSS.escape(id)}"]`).forEach(a => {
     a.classList.toggle('seen', sn);
-    const label = (what, text) => { const b = a.querySelector(`[data-a="${what}"]`); if (b) b.textContent = text; };
+    const label = (what, text) => { const b = a.querySelector(`[data-a="${what}"]`); if (b && b.querySelector('svg')) b.setAttribute('aria-pressed', what === 'seen' ? sn : sv); else if (b) b.textContent = text; };
     label('seen', sn ? 'unmark' : 'mark seen'); label('save', sv ? 'unsave' : 'save');
   });
   for (const e of entries) if (e.items.some(i => i.id === id)) {
@@ -916,12 +916,13 @@ function markShown(id) {  // in the feed a mark changes the item, its row and th
   $('#ract').innerHTML = readActs(); if (had) $(`#ract [data-a="${had}"]`)?.focus();
 }
 async function setMark(id, field, on) {
+  if (field === 'saved' && !on && view === 'library') { unkeep(id); return; }
   const item = findItem(id);
   const set = field === 'saved' ? saved : seen;
   on ? set.add(id) : set.delete(id);
   if (field === 'seen' && item && item.thread_ids) { item.thread_ids.forEach(t => on ? seen.add(t) : seen.delete(t)); api('/api/mark', { ids: item.thread_ids, field, on }).catch(() => {}); }
   if (field === 'saved') { if (on && item) savedItems[id] = { ...item, saved_at: Date.now() / 1000 }; else delete savedItems[id]; }
-  if (view === 'feed' && !(field === 'seen' && data.settings.hide_seen)) markShown(id); else render();
+  if (onDesk() && !(view === 'feed' && field === 'seen' && data.settings.hide_seen)) { markShown(id); if (view === 'library') drawLibIndex(); } else render();
   const snap = item && snapshot(item);
   try { await api('/api/mark', { id, field, on, item: snap }); }
   catch (e) { toast('could not save: ' + e.message); }
@@ -1086,7 +1087,7 @@ function restoreInspire() {
 
 /* ------------------------------------------------------------ keyboard: j/k move a highlight, the rest acts on it */
 
-function listRoot() { return view === 'feed' ? $('#list') : view === 'library' ? $('#liblist') : view === 'source' ? $('#srclist') : null; }
+function listRoot() { return onDesk() ? $('#list') : null; }
 function shownArticles() { const r = listRoot(); return r ? [...r.querySelectorAll('article[data-id]')] : []; }
 const itemFold = new Map();  // item id → 'folded' | 'unfolded': this item's own fold, over the global compact mode
 try { Object.entries(JSON.parse(localStorage.getItem('itemfold') || '{}')).forEach(([k, v]) => itemFold.set(k, v)); } catch (e) { /* ignore */ }
@@ -1123,7 +1124,7 @@ function foldCur(art) {
     const abs = art.querySelector('.abs'); if (abs && abs.hidden) art.querySelector('[data-a=abs]')?.click();
   }
 }
-function oneOpen() { return view === 'feed' && !ytResults && !axResults && openE && !openE.sheet; }
+function oneOpen() { return view === 'library' ? !!savedItems[libOpen] : view === 'feed' && !ytResults && !axResults && openE && !openE.sheet; }
 function curArticle() { if (oneOpen()) return $('#list article'); return curId ? shownArticles().find(a => a.dataset.id === curId) || null : null; }
 function setCur(art) {
   document.querySelectorAll('article.cur').forEach(a => a.classList.remove('cur'));
@@ -1131,7 +1132,7 @@ function setCur(art) {
   if (art) { art.classList.add('cur'); art.scrollIntoView({ block: 'nearest' }); }
 }
 function moveCur(d) {
-  if (oneOpen()) { stepEntry(d); return; }
+  if (oneOpen()) { step(d); return; }
   const arts = shownArticles(); if (!arts.length) { if (view === 'feed') stepEntry(d); return; }
   let n = arts.findIndex(a => a.dataset.id === curId);
   if (n < 0) n = curIndex >= 0 ? Math.min(curIndex, arts.length - 1) - (d > 0 ? 1 : 0) : (d > 0 ? -1 : arts.length);  // the item went away (marked seen and hidden): carry on from its place
@@ -1141,7 +1142,7 @@ function moveCur(d) {
 function restoreCur() {  // after a re-render: the same item, or the one now at its place
   if (!curId) return;
   const art = curArticle();
-  if (art) art.classList.add('cur');
+  if (art && !oneOpen()) art.classList.add('cur');
 }
 function searchField() { return view === 'feed' ? $('#feedsearch') : view === 'library' ? $('#libsearch') : view === 'talk' ? $('#talkq') : view === 'following' ? $('#subfilter') : null; }
 function toggleHelp(on) { const h = $('#help'); h.hidden = on === undefined ? !h.hidden : !on; }
@@ -1159,45 +1160,108 @@ async function searchArxiv() {
   } catch (e) { axResults = null; render(); toast(e.message, 5000); }
 }
 
-/* ------------------------------------------------------------ library */
+/* ------------------------------------------------------------ library: what you kept, and why you kept it */
 
-async function searchMusic() {
-  const q = $('#musicq').value.trim(); if (!q) return;
-  $('#liblist').innerHTML = '<div class="empty">asking YouTube Music…</div>';
-  try { const what = $('#musicwhat').value, r = await api('/api/ytm/search?' + new URLSearchParams({ q, what })); r.q = q; r.what = what; musicResults = r; }
-  catch (e) { musicResults = null; toast(e.message, 5000); }
-  render();
+let libOpen = null, libRows = [];  // what the reader holds: an item's id, or '+music'
+const keptItems = () => Object.values(savedItems).filter(i => i.title).sort((a, b) => (b.saved_at || 0) - (a.saved_at || 0));
+// one line of text: a formula keeps its letters and loses its markup
+const noTex = s => untex(s).replace(/\$([^$]*)\$/g, (_, m) => m.replace(/\\(?:mathrm|mathcal|mathbb|mathbf|mathfrak|text|rm|bf|,|;|!)\b ?/g, '').replace(/[{}\\]/g, ''));
+const plainTitle = i => i.kind === 'arxiv' ? noTex(i.title) : i.kind === 'yt' ? calm(i.title) : i.kind === 'tw' ? String(i.title || '').replace(/^R(T by|to) @\w+: /, '') : i.title;
+function thumbOf(i) {
+  const src = i.kind === 'yt' ? '/thumb/' + esc(i.id) : i.thumb ? '/img?u=' + encodeURIComponent(i.thumb) : '';
+  return src && !data.settings.hide_thumbnails ? `<img loading="lazy" src="${src}" alt="">` : i.kind === 'tw' ? face(i.author) : ic(i.kind === 'playlist' ? 'album' : i.kind);
+}
+function keptWhen(ts) {
+  const days = (Date.now() / 1000 - ts) / 86400;
+  return days < 7 ? 'This week' : days < 31 ? 'This month' : cap(new Date(ts * 1000).toLocaleDateString(undefined, { month: 'long', year: 'numeric' }));
+}
+function keptRow(i) {
+  const t = i.tags_mine || [], by = i.kind === 'arxiv' ? (i.authors || []).slice(0, 3).map(untex).join(', ') : writer(i);
+  return `<button class="it${i.note ? ' noted' : ''}" data-kept="${esc(i.id)}" data-kind="${esc(i.kind)}"><span class="th${i.kind === 'album' || i.music ? ' sq' : ''}">${thumbOf(i)}</span><b>${esc(plainTitle(i))}</b><small>${esc(i.note || by)}</small><span class="r">${t.length ? `<span class="tg">${esc(t[0])}${t.length > 1 ? ' +' + (t.length - 1) : ''}</span>` : ''}</span></button>`;
+}
+function drawLibIndex() {
+  const all = keptItems(), counts = {}, tags = {}, q = $('#libsearch').value.trim().toLowerCase();
+  all.forEach(i => { counts[i.kind] = (counts[i.kind] || 0) + 1; (i.tags_mine || []).forEach(t => { tags[t] = (tags[t] || 0) + 1; }); });
+  if (libKind !== 'all' && !counts[libKind]) libKind = 'all';
+  if (libTag && !tags[libTag]) libTag = null;
+  $('#libchips').innerHTML = ['all', 'yt', 'tw', 'rss', 'arxiv', 'ig', 'playlist', 'album'].filter(k => k === 'all' || counts[k]).map(k => `<button data-libf="${k}" data-kind="${k}" class="${k === libKind ? 'on' : ''}" aria-pressed="${k === libKind}"><b>${k === 'all' ? all.length : counts[k]}</b>${k === 'all' ? 'All' : cap(KIND_LABEL[k])}</button>`).join('');
+  const T = $('#libtagsel'); T.hidden = !Object.keys(tags).length;
+  T.innerHTML = '<option value="">All my tags</option>' + Object.keys(tags).sort((a, b) => a.localeCompare(b)).map(t => `<option value="${esc(t)}" ${t === libTag ? 'selected' : ''}>${esc(t)} (${tags[t]})</option>`).join('');
+  libRows = all.filter(i => (libKind === 'all' || i.kind === libKind) && (!libTag || (i.tags_mine || []).includes(libTag))
+    && (!q || [i.title, i.author, i.desc, i.note, ...(i.authors || []), ...(i.tags_mine || [])].some(x => (x || '').toLowerCase().includes(q))));
+  let h = '', g = null;
+  for (const i of libRows) { const w = keptWhen(i.saved_at || 0); if (w !== g) h += `<h4><span>${esc(g = w)}</span></h4>`; h += keptRow(i); }
+  paintIndex('#libindex', h || `<div class="empty">${all.length ? 'Nothing you kept matches.' : 'Nothing kept yet. Press Save, or <b>s</b>, on anything in the feed.'}</div>`);
 }
 function renderLibrary() {
-  const items = Object.values(savedItems).filter(i => i.title).sort((a, b) => (b.saved_at || 0) - (a.saved_at || 0));
-  const counts = {}; items.forEach(i => counts[i.kind] = (counts[i.kind] || 0) + 1);
-  const tags = [...new Set(items.flatMap(i => i.tags_mine || []))].sort();
-  $('#libchips').innerHTML = kindChips(libKind, counts, tags, libTag, 'lib');
-  if (musicResults) {  // a deliberate search on YouTube Music, in place of the library until you go back
-    $('#liblist').innerHTML = `<div class="day">${musicResults.what} from YouTube Music · ${esc(musicResults.q)} · <button class="link" data-a="music-clear">back to your library</button></div>`
-      + (musicResults.length ? musicResults.map(i => article(i).replace('</article>', (savedItems[i.id] ? libFields(savedItems[i.id]) : '') + '</article>')).join('') : '<div class="empty">YouTube Music found nothing for that</div>');
-    return;
+  drawLibIndex();
+  if (libOpen !== '+music' && !libRows.some(i => i.id === libOpen)) libOpen = libRows.length ? libRows[0].id : null;
+  markCurrent(); drawReader();
+}
+function openKept(id) {
+  captureDrafts(); libOpen = id; curId = id === '+music' ? null : id;
+  document.body.classList.add('reading'); markCurrent(true); drawReader();
+  const i = savedItems[id];
+  if (i && (i.kind === 'album' || i.kind === 'playlist') && !contentsOpen.has(id)) setTimeout(() => {  // an album opens with its songs, unless you were only passing by
+    const a = view === 'library' && libOpen === id && $('#list article'), b = a && a.querySelector('[data-a=contents]'); if (b && !b.disabled && !contentsOpen.has(id)) toggleContents(a, b);
+  }, 350);
+}
+// Your words on something, over a saved item or a source: why it is there, and your tags.
+function keepBlock(note, hint, tags, known, extra) {
+  return `<label class="why">${ic('pen')}<input id="why" value="${esc(note || '')}" placeholder="${hint}" aria-label="${hint}" autocomplete="off" maxlength="2000"></label>
+    <span class="tagset">${tags.map(t => `<button data-untag="${esc(t)}" title="Remove this tag" aria-label="Remove the tag ${esc(t)}">${esc(t)}${ic('close')}</button>`).join('')}<input id="tagin" list="knowntags" placeholder="Add a tag" aria-label="Add a tag" autocomplete="off"><datalist id="knowntags">${[...new Set(known)].filter(t => !tags.includes(t)).sort().map(t => `<option value="${esc(t)}">`).join('')}</datalist></span>${extra}`;
+}
+function libView() {
+  const head = (t, s) => `<h1>${t}</h1><p class="sub">${s}</p>`;
+  if (libOpen === '+music') {
+    const r = musicResults;
+    return { key: '+music', kind: 'music', music: true, tiles: true, after: '', head: head('Find music', 'Albums and playlists from YouTube Music. They play whole, in your player.'),
+      rows: !r ? [] : r.length ? r.map(tile) : ['<div class="empty">YouTube Music found nothing for that.</div>'] };
   }
-  const q = $('#libsearch').value.trim().toLowerCase();
-  const shown = items.filter(i => (libKind === 'all' || i.kind === libKind) && (!libTag || (i.tags_mine || []).includes(libTag))
-    && (!q || [i.title, i.author, i.desc, i.note, ...(i.authors || []), ...(i.tags_mine || [])].some(x => (x || '').toLowerCase().includes(q))));
-  $('#liblist').innerHTML = shown.length ? shown.map(i => article(i).replace('</article>', libFields(i) + '</article>')).join('')
-    : `<div class="empty">${items.length ? 'nothing matches' : 'nothing saved yet — use “save” on anything in the feed'}</div>`;
+  const i = savedItems[libOpen]; if (!i) return null;
+  const next = libRows[libRows.findIndex(x => x.id === i.id) + 1], single = i.kind === 'yt' || i.kind === 'rss';
+  return { key: i.id, kind: i.kind, one: true, lone: !single, head: '', rows: [single ? readArticle(i) : loneArticle(i)], after: next ? goNext(plainTitle(next)) : '',
+    mine: keepBlock(i.note, 'Why did you keep this?', i.tags_mine || [], keptItems().flatMap(x => x.tags_mine || []), `<small>Kept ${esc(dateStr(i.saved_at || 0))}</small>`) };
 }
-function libFields(i) {
-  return `<div class="lib"><input class="tags" data-lk="tags" value="${esc((i.tags_mine || []).join(', '))}" placeholder="tags">
-    <input class="note" data-lk="note" value="${esc(i.note || '')}" placeholder="a note to yourself"><span class="saved">saved ${dateStr(i.saved_at || 0)}</span></div>`;
+const goNext = title => `<button class="go" data-step="1"><small>Next</small><b>${esc(cutText(title, 140))}</b>${ic('right')}</button>`;
+// a post from X, a paper, a reel or an album by itself: the same card as in a list, drawn large and never folded or dimmed
+const loneArticle = i => article(i).replace(/^<article class="([^"]*)"/, (_, c) => `<article class="${c.split(' ').filter(x => !['seen', 'folded', 'unfolded'].includes(x)).join(' ')} lone unfolded"`).replace('class="abs" hidden', 'class="abs"');
+// a video of a channel, an album or a playlist, in a grid
+function tile(i) {
+  const list = i.kind === 'album' || i.kind === 'playlist', sv = saved.has(i.id), sn = !list && seen.has(i.id), b = (a, label, icon, on) => `<button data-a="${a}"${on === undefined ? '' : ` aria-pressed="${on}"`} title="${label}" aria-label="${label}">${ic(icon || a)}</button>`;
+  const src = i.kind === 'yt' ? '/thumb/' + esc(i.id) : i.thumb ? '/img?u=' + encodeURIComponent(i.thumb) : '', pic = src && !data.settings.hide_thumbnails, mark = i.kind === 'yt' ? i.dur != null && clock(i.dur) : i.count;
+  return `<article class="tile unfolded ${i.kind}${i.kind === 'album' || i.music ? ' square' : ''}${pic ? '' : ' bare'}${sn ? ' seen' : ''}" data-id="${esc(i.id)}"><div>
+    <button class="cover" data-a="${list ? 'playlist' : 'play'}" aria-label="Play ${esc(i.title)}">${pic ? `<img loading="lazy" src="${src}" alt="">` : ''}<span${mark ? '' : ' class="only"'}>${ic('play')}${mark || ''}</span></button>
+    <p class="t">${esc(i.kind === 'yt' ? calm(i.title) : i.title)}</p><div class="by">${list ? [i.author, i.kind === 'album' ? i.year : ''].filter(Boolean).map(esc).join(', ') : agoS(i.ts) + ' ago'}</div>
+    <div class="acts">${list ? `<button data-a="contents">${contentsOpen.has(i.id) ? 'Close the list' : "What's in it"}</button>` : ''}${b('save', 'Save', 'save', sv)}${list ? '' : b('seen', 'Mark seen', 'seen', sn) + b('dl', 'Download')}${b('share', 'Share')}${b('copy', 'Copy link')}</div>
+    ${list ? `<div class="contents">${contentsOpen.get(i.id) || ''}</div>` : ''}${discLine(i)}</div></article>`;
 }
-const libTimers = {};
-function queueLibUpdate(id, patch) {
+async function searchMusic() {
+  const q = $('#musicq').value.trim(); if (!q) return;
+  $('#list').innerHTML = '<div class="empty">Asking YouTube Music…</div>'; readSig = '';
+  try { const what = $('#musicwhat').value, r = await api('/api/ytm/search?' + new URLSearchParams({ q, what })); r.q = q; r.what = what; musicResults = r; }
+  catch (e) { musicResults = null; toast(e.message, 5000); }
+  if (view === 'library' && libOpen === '+music') drawReader();
+}
+const libTimers = {}, libPatch = {};
+function queueLibUpdate(id, patch) {  // what you type is on the page at once, and on disk half a second later
+  const it = savedItems[id]; if (!it) return;
+  if ('note' in patch) it.note = patch.note; if ('tags' in patch) it.tags_mine = patch.tags;
+  libPatch[id] = { ...libPatch[id], ...patch };
   clearTimeout(libTimers[id]);
   libTimers[id] = setTimeout(async () => {
-    try {
-      await api('/api/mark', { id, field: 'saved', on: true, patch });
-      const it = savedItems[id];
-      if (it) { if ('tags' in patch) it.tags_mine = patch.tags.split(',').map(t => t.trim().toLowerCase()).filter(Boolean); if ('note' in patch) it.note = patch.note; }
-    } catch (e) { toast('could not save: ' + e.message); }
+    const p = libPatch[id]; delete libPatch[id];
+    try { await api('/api/mark', { id, field: 'saved', on: true, patch: p }); } catch (e) { toast('could not save: ' + e.message); }
   }, 500);
+}
+function unkeep(id) {  // out of the library, with your note and tags; Undo brings all of it back
+  const rec = savedItems[id], n = libRows.findIndex(i => i.id === id); if (!rec) return;
+  clearTimeout(libTimers[id]); delete libPatch[id];
+  saved.delete(id); delete savedItems[id];
+  if (libOpen === id) libOpen = (libRows[n + 1] || libRows[n - 1] || {}).id || null;
+  render();
+  const put = (on, item) => api('/api/mark', { id, field: 'saved', on, item }).catch(e => toast('could not save: ' + e.message)), gone = put(false);
+  toast('Out of your library', 7000, async () => { savedItems[id] = rec; saved.add(id); libOpen = id; render(); await gone; put(true, rec); });
 }
 
 /* ------------------------------------------------------------ settings */
@@ -1250,73 +1314,184 @@ async function saveSettings(keepOpen) {
 
 /* ------------------------------------------------------------ following */
 
+/* ------------------------------------------------------------ following: who, why, and the latest of each */
+
 const HINTS = {
-  yt: 'a name searches YouTube channels; @handle, channel id or link follows directly. For an X handle, switch the dropdown to X first',
-  tw: 'a handle or an x.com link (no search on X)',
-  rss: 'any site or feed link — substack.com pages, blogs, newsletters',
-  arxiv: 'a category (math.PR, cs.LG, math for all of it), an author (au:Name Surname), or keywords to watch',
+  yt: 'A name searches YouTube channels. An @handle, a channel id or a link is followed right away.',
+  tw: 'A handle or an x.com link. X has no search here.',
+  rss: 'Any site or feed link: Substack, blogs, newsletters.',
+  arxiv: 'A category (math.PR, cs.LG, math for all of it), an author (au:Name Surname), or keywords to watch.',
 };
+const SITE = { yt: 'YouTube', tw: 'X', rss: 'Blog', arxiv: 'arXiv' };
+let subOpen = null, subKind = 'all', subRows = [], subShown = [], subWide = new Set();  // subOpen: 'kind|id', '+add' or '+edit'
+let src = null, srcErr = '', srcTimer = null, cameFrom = null;  // the open source as the server told it; where you were when you clicked its name
+const subKey = s => s.kind + '|' + s.id;
+const handleOf = s => s.kind === 'tw' ? '@' + s.id : s.kind === 'rss' ? (s.site || '').replace(/^https?:\/\//, '').replace(/\/$/, '') : s.kind === 'arxiv' ? ({ category: 'category', author: 'author', search: 'keywords' }[s.qtype] || '') : s.handle || '';
+const nameOf = s => s.name || handleOf(s) || s.id;
+const faceOf = s => s.kind === 'yt' && s.avatar ? `<img class="av" src="${subs && subs.some(x => x.kind === 'yt' && x.id === s.id) ? '/avatar/yt/' + esc(s.id) : '/img?u=' + encodeURIComponent(s.avatar)}" alt="" loading="lazy" data-name="${esc(nameOf(s))}">` : s.kind === 'arxiv' ? `<span class="av ax" aria-hidden="true">${ic('arxiv')}</span>` : face(nameOf(s));
+const outage = s => /^no Nitter instance answered/.test(s.error || '');  // X itself is out of reach: nothing is wrong with this account
+const myTags = () => (subs || []).flatMap(s => s.tags || []);
 
 async function loadSubs() {
   try { subs = await api('/api/subs'); } catch (e) { toast(e.message); return; }
-  if (view === 'following') renderSubs();
+  if (view === 'following') render();
   loadUnfollowed();
 }
-
 async function loadUnfollowed() {
   let list; try { list = await api('/api/unfollowed'); } catch (e) { return; }
   $('#unfpanel').hidden = !list.length;
-  $('#unfcount').textContent = list.length ? `${list.length}` : '';
-  $('#unf').innerHTML = list.map(u => `<div class="person"><div class="av">${{ tw: '𝕏', rss: 'rss', arxiv: 'arXiv' }[u.kind] || 'yt'}</div>
-    <div><div class="nm">${esc(u.name || u.ref)}<span class="h">${esc(KIND_LABEL[u.kind] || u.kind)} · unfollowed ${ago(u.removed)} ago</span></div></div>
-    <div class="pacts"><button class="link" data-a="unf-follow" data-kind="${esc(u.kind)}" data-ref="${esc(u.ref)}" data-name="${esc(u.name || '')}">follow again</button><button class="link" data-a="unf-forget" data-kind="${esc(u.kind)}" data-ref="${esc(u.ref)}">forget</button></div></div>`).join('');
+  $('#unfcount').textContent = list.length || '';
+  $('#unf').innerHTML = list.map(u => `<div class="person">${face(u.name || u.ref)}
+    <div><div class="nm">${esc(u.name || u.ref)}</div><div class="d">${esc(SITE[u.kind] || u.kind)}, unfollowed ${ago(u.removed)} ago</div></div>
+    <div class="pacts"><button class="link" data-a="unf-follow" data-kind="${esc(u.kind)}" data-ref="${esc(u.ref)}" data-name="${esc(u.name || '')}">Follow again</button><button class="link" data-a="unf-forget" data-kind="${esc(u.kind)}" data-ref="${esc(u.ref)}">Forget</button></div></div>`).join('');
 }
 
-function personRow(s) {
-  const av = s.kind === 'yt' && s.avatar ? `<img class="av" src="/avatar/yt/${esc(s.id)}" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'av',textContent:'yt'}))">`
-    : `<div class="av">${{ tw: '𝕏', rss: 'rss', arxiv: 'arXiv' }[s.kind] || 'yt'}</div>`;
-  const handle = s.kind === 'tw' ? '@' + s.id : s.kind === 'rss' ? (s.site || '').replace(/^https?:\/\//, '') : s.kind === 'arxiv' ? ({ category: 'category', author: 'author', search: 'keywords' }[s.qtype] || '') : (s.handle || '');
-  return `<div class="person${s.muted ? ' muted' : ''}" data-kind="${s.kind}" data-id="${esc(s.id)}">${av}
-    <div><div class="nm"><button class="src" data-src="${esc(s.kind)}|${esc(s.id)}">${esc(s.name || handle || s.id)}</button><span class="h">${esc(handle)}</span></div>
-    ${s.error ? `<div class="warn">last fetch failed: ${esc(s.error)}</div>` : ''}
-    <div class="fields">
-      <label>tags <input class="tags" data-k="tags" value="${esc((s.tags || []).join(', '))}" placeholder="math, cooking"></label>
-      ${s.kind === 'yt' ? `<label>min <input class="mm" data-k="min_minutes" type="number" min="0" value="${s.min_minutes ?? ''}" placeholder="–"> min</label>` : ''}
-      <label>why <input class="note" data-k="note" value="${esc(s.note || '')}" placeholder="why do I follow this?"></label>
-    </div></div>
-    <div class="pacts"><button class="link" data-a="mute">${s.muted ? 'unmute' : 'mute'}</button><button class="link" data-a="unfollow">unfollow</button></div></div>`;
+/* the list */
+function subGroups() {  // [[title, sources]]; a source with several tags is under each of them
+  const q = $('#subfilter').value.trim().toLowerCase(), by = $('#subsort').value, week = Date.now() / 1000 - 7 * 86400;
+  const l = subs.filter(s => (subKind === 'all' || s.kind === subKind) && (!q || [s.name, s.handle, s.id, s.site, s.note, ...(s.tags || [])].some(x => (x || '').toLowerCase().includes(q))));
+  const nm = (a, b) => nameOf(a).localeCompare(nameOf(b), undefined, { sensitivity: 'base' }), last = (a, b) => (b.last || 0) - (a.last || 0) || nm(a, b);
+  subShown = l;
+  const bad = l.filter(s => s.error && !outage(s)).sort(nm), ok = l.filter(s => !bad.includes(s)), out = [['Not answering', bad]];
+  if (by === 'tag') {
+    const g = {}; for (const s of ok) for (const t of (s.tags && s.tags.length ? s.tags : [''])) (g[t] = g[t] || []).push(s);
+    out.push(...Object.keys(g).sort((a, b) => !a - !b || a.localeCompare(b)).map(t => [t || 'No tag', g[t].sort(nm)]));
+  } else if (by === 'recent') {
+    const on = ok.filter(s => !s.muted);
+    out.push(['This week', on.filter(s => s.last >= week).sort(last)], ['Earlier', on.filter(s => s.last && s.last < week).sort(last)], ['Nothing lately', on.filter(s => !s.last).sort(nm)], ['Muted', ok.filter(s => s.muted).sort(nm)]);
+  } else out.push(by === 'quiet' ? ['Quiet ones first', ok.sort((a, b) => (a.last || 0) - (b.last || 0) || nm(a, b))] : by === 'added' ? ['Recently added', ok.sort((a, b) => (b.added || 0) - (a.added || 0))] : ['By name', ok.sort(nm)]);
+  return out.filter(g => g[1].length);
 }
-
+function subRow(s) {
+  const sub = [subKind === 'all' ? SITE[s.kind] : handleOf(s) === nameOf(s) ? '' : handleOf(s), ...(s.tags || [])].filter(Boolean).join(', ');
+  return `<button class="it who${s.muted ? ' off' : ''}" data-src="${esc(subKey(s))}" data-kind="${s.kind}">${faceOf(s)}<b>${esc(nameOf(s))}</b><small>${esc(s.note || sub)}</small><span class="r">${s.error && !outage(s) ? '<span class="warn">not answering</span>' : s.muted ? 'muted' : s.last ? agoS(s.last) : ''}</span></button>`;
+}
+const SOME = 40;  // of each group, until you ask for the rest
+function drawSubIndex() {
+  const n = {}; subs.forEach(s => { n[s.kind] = (n[s.kind] || 0) + 1; });
+  $('#subchips').innerHTML = ['all', 'yt', 'tw', 'rss', 'arxiv'].map(k => `<button data-subf="${k}" data-kind="${k}" class="${k === subKind ? 'on' : ''}" aria-pressed="${k === subKind}"><b>${k === 'all' ? subs.length : n[k] || 0}</b>${k === 'all' ? 'All' : k === 'rss' ? 'Blogs' : SITE[k]}</button>`).join('');
+  const groups = subGroups(), out = subShown.filter(outage).length, typed = $('#subfilter').value.trim(); subRows = [];
+  let h = out > 5 ? `<p class="note1"><b>X is not answering right now</b>, for ${out} of these accounts. It is the service feedel reads it through, not them; they come back by themselves.</p>` : '';
+  for (const [t, l] of groups) {
+    const some = subWide.has(t) || l.length <= SOME + 5 ? l : l.slice(0, SOME);
+    h += `<h4><span>${esc(cap(t))}</span><span class="n">${l.length}</span></h4>` + some.map(subRow).join(''); subRows.push(...some.map(subKey));
+    if (some.length < l.length) h += `<button class="rest1" data-subwide="${esc(t)}">Show the other ${l.length - some.length}</button>`;
+  }
+  subRows = [...new Set(subRows)];
+  if (!groups.length) h = subs.length ? `<div class="empty">Nobody you follow matches.${typed ? ` <button class="link" data-look="${esc(typed)}">Look for “${esc(cutText(typed, 30))}” to follow</button>` : ''}</div>` : '<div class="empty">You are not following anything yet.</div>';
+  paintIndex('#subindex', h);
+  $('#subcount').textContent = subShown.length === subs.length ? plural(subs.length, 'source') : `${subShown.length} of ${subs.length}`;
+  $('#editmany').hidden = !subs.length;
+}
 function renderSubs() {
-  if (!subs) { loadSubs(); return; }
-  const q = $('#subfilter').value.trim().toLowerCase();
-  const sort = $('#subsort').value;
-  let list = subs.filter(s => !q || [s.name, s.handle, s.id, s.site, ...(s.tags || [])].some(x => (x || '').toLowerCase().includes(q)));
-  const c = {}; subs.forEach(s => c[s.kind] = (c[s.kind] || 0) + 1);
-  $('#subcount').textContent = Object.entries(c).map(([k, n]) => `${n} ${KIND_ONE[k]}${n === 1 ? '' : 's'}`).join(' · ') + (q ? ` · ${list.length} shown` : '');
-  const byName = (a, b) => (a.name || a.id).localeCompare(b.name || b.id, undefined, { sensitivity: 'base' });
-  if (sort === 'added') list.sort((a, b) => (b.added || 0) - (a.added || 0)); else list.sort(byName);
-  let html = '';
-  if (sort === 'tag') {
-    const groups = {};
-    for (const s of list) for (const t of (s.tags?.length ? s.tags : ['untagged'])) (groups[t] ||= []).push(s);
-    for (const t of Object.keys(groups).sort((a, b) => a === 'untagged' ? 1 : b === 'untagged' ? -1 : a.localeCompare(b)))
-      html += `<div class="taghead">#${esc(t)}</div>` + groups[t].map(personRow).join('');
-  } else if (sort === 'kind') {
-    for (const k of ['yt', 'tw', 'rss', 'arxiv']) { const g = list.filter(s => s.kind === k); if (g.length) html += `<div class="kindhead">${KIND_LABEL[k]}</div>` + g.map(personRow).join(''); }
-  } else html = list.map(personRow).join('');
-  $('#subs').innerHTML = html || '<div class="empty">nothing yet</div>';
+  if (!subs) { paintIndex('#subindex', '<div class="empty">Reading who you follow…</div>'); drawReader(); return; }
+  drawSubIndex();
+  if (!subOpen) {  // the first one that has something to show, without fetching anything for it
+    const first = subs.length ? subRows.find(k => (subs.find(s => subKey(s) === k) || {}).last) : '+add';
+    if (first) { subOpen = first; if (first !== '+add') fetchSource(first); }
+  }
+  markCurrent(); drawReader();
 }
 
-const saveTimers = {};
+/* one source */
+const splitKey = key => { const n = key.indexOf('|'); return [key.slice(0, n), key.slice(n + 1)]; };
+function openSource(kind, id, slow) {  // slow: you are passing through with the arrows, and may not stop here
+  cameFrom = view === 'following' ? null : { view, top: $('#scroll').scrollTop, reading: document.body.classList.contains('reading'), cur: curId };
+  captureDrafts();
+  view = 'following'; subOpen = kind + '|' + id; src = null; srcErr = ''; curId = null; curIndex = -1;
+  location.hash = 'source/' + kind + '/' + encodeURIComponent(id);
+  document.body.classList.add('reading');
+  render(); markCurrent(true); if (!subs) loadSubs();
+  clearTimeout(srcTimer); const key = subOpen; srcTimer = setTimeout(() => { if (subOpen === key) fetchSource(key); }, slow ? 350 : 0);
+}
+async function fetchSource(key) {
+  const [kind, id] = splitKey(key);
+  try { const r = await api('/api/source?' + new URLSearchParams({ kind, id })); if (subOpen !== key) return; subOpen = subKey(r.sub); src = r; srcErr = ''; }
+  catch (e) { if (subOpen !== key) return; src = null; srcErr = e.message; }
+  if (view === 'following') render();
+}
+function openSubPage(page) {  // '+add' or '+edit'
+  captureDrafts(); cameFrom = null; subOpen = page; src = null; curId = null; location.hash = 'following';
+  document.body.classList.add('reading'); markCurrent(); drawReader();
+  if (page === '+add') { loadSync(); $('#addq').focus(); }
+}
+function goBack() {
+  const c = cameFrom; cameFrom = null; if (!c) { document.body.classList.remove('reading'); return; }
+  captureDrafts(); view = c.view; curId = c.cur; location.hash = view === 'feed' ? '' : view; document.body.classList.toggle('reading', c.reading);
+  render(); $('#scroll').scrollTop = c.top;
+}
+const openSub = () => (src && subKey(src.sub) === subOpen && src.sub) || (subs || []).find(s => subKey(s) === subOpen) || null;
+const followed = s => !!(subs || []).find(x => x.kind === s.kind && x.id === s.id);
+const sourceLink = s => s.kind === 'yt' ? 'https://www.youtube.com/channel/' + s.id : s.kind === 'tw' ? 'https://x.com/' + s.id : s.kind === 'rss' ? (/^https?:/.test(s.site || '') ? s.site : s.id) : s.qtype === 'category' ? 'https://arxiv.org/list/' + s.id + '/new' : '';
+function subActs() {
+  const back = cameFrom ? `<button class="plain" data-a="goback">${ic('left')}<span>${{ feed: 'Back to your feed', library: 'Back to your library' }[cameFrom.view] || 'Back'}</span></button>` : '', s = openSub();
+  if (!s || subOpen[0] === '+') return back;
+  const link = sourceLink(s), ext = link ? `<a class="plain" href="${esc(link)}" target="_blank" rel="noopener" title="Open it in your browser">${ic('ext')}<span>${s.kind === 'rss' ? 'The site' : SITE[s.kind]}</span></a>` : '';
+  if (!followed(s)) return back + (src ? `<button class="main" data-a="src-follow">${ic('plus')}<span>Follow</span></button>` : '') + ext;
+  return back + `<button class="plain" data-a="src-mute" aria-pressed="${!!s.muted}" title="Keep following, but out of the feed">${ic('mute')}<span>${s.muted ? 'Unmute' : 'Mute'}</span></button><button class="plain" data-a="src-unfollow" title="Unfollow">${ic('close')}<span>Unfollow</span></button>` + ext;
+}
+function subView() {
+  const head = (t, s) => `<h1>${t}</h1><p class="sub">${s}</p>`;
+  if (subOpen === '+add') return { key: '+add', kind: 'src', adding: true, head: head('Follow something', 'A channel name, an @handle, a link, an arXiv category or an author.'), rows: [], after: '' };
+  if (subOpen === '+edit') return { key: '+edit', kind: 'src', head: head('Edit as a list', `The ${plural(subShown.length, 'source')} in the list to the left: search or pick a kind there to narrow it. Changes are kept as you type.`), rows: [...subShown].sort((a, b) => nameOf(a).localeCompare(nameOf(b), undefined, { sensitivity: 'base' })).map(personRow), after: '' };
+  const s = openSub(); if (!s) return subOpen ? { key: subOpen, kind: 'src', head: head(esc(splitKey(subOpen)[1]), SITE[splitKey(subOpen)[0]] || ''), rows: [`<div class="empty">${srcErr ? esc(srcErr) : 'Fetching it…'}</div>`], after: '' } : null;
+  const on = followed(s), h = handleOf(s), loaded = src && subKey(src.sub) === subOpen, next = subs && subs.find(x => subKey(x) === subRows[subRows.indexOf(subOpen) + 1] && subRows.includes(subOpen));
+  const rows = !loaded ? [`<div class="empty">${srcErr ? esc(srcErr) : 'Reading the latest…'}</div>`] : src.items.length ? src.items.map(s.kind === 'yt' ? tile : article) : [`<div class="empty">${s.muted ? 'Nothing is fetched while it is muted.' : 'Nothing yet.'}</div>`];
+  return { key: subOpen, kind: 'src', tiles: s.kind === 'yt' && loaded && src.items.length > 0, rows,
+    head: `<div class="hero">${faceOf(s)}<div><h1>${esc(nameOf(s))}</h1><p class="sub">${[h && h !== nameOf(s) ? esc(h) : '', SITE[s.kind], on ? s.added ? 'since ' + esc(new Date(s.added * 1000).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })) : '' : 'not followed'].filter(Boolean).join(', ')}</p></div></div>`
+      + (s.error ? `<p class="alert">${outage(s) ? '<b>X is not answering right now.</b> What you see is from before; the next refresh tries again.' : `<b>It did not answer the last time.</b> ${esc(s.error)}`}</p>` : '') + (s.muted ? '<p class="alert"><b>Muted.</b> You still follow it, but nothing of it reaches your feed.</p>' : ''),
+    mine: on ? keepBlock(s.note, 'Why do you follow this?', s.tags || [], myTags(), s.kind === 'yt' ? `<label class="mn">Skip videos under <input id="mm" type="number" min="0" value="${s.min_minutes ?? ''}" placeholder="0"> min</label>` : '') : '',
+    after: (loaded && s.kind === 'yt' && src.items.length && src.more !== false ? '<button id="srcmore" class="older">Older videos of this channel</button>' : '') + (next ? goNext(nameOf(next)) : '') };
+}
+async function muteSub(kind, id) {
+  const all = [(subs || []).find(x => x.kind === kind && x.id === id), src && src.sub.kind === kind && src.sub.id === id && src.sub].filter(Boolean); if (!all.length) return;
+  const on = !all[0].muted; all.forEach(s => { s.muted = on; }); render();
+  try { await api('/api/subs/update', { kind, id, patch: { muted: on } }); toast(on ? 'Muted: out of your feed' : 'Back in your feed'); }
+  catch (e) { all.forEach(s => { s.muted = !on; }); render(); toast('could not save: ' + e.message); }
+}
+async function unfollowSub(kind, id) {
+  const s = (subs || []).find(x => x.kind === kind && x.id === id) || (src && src.sub); if (!s) return;
+  if (!confirm(`Unfollow ${nameOf(s)}?`)) return;
+  try { await api('/api/subs/remove', { kind, id }); } catch (e) { toast(e.message); return; }
+  subs = (subs || []).filter(x => !(x.kind === kind && x.id === id)); toast('Unfollowed ' + nameOf(s)); render(); loadUnfollowed();
+}
+
+// a source with its fields at hand, for editing many of them one under the other, and for the results of a search
+function personRow(s) {
+  const handle = handleOf(s);
+  return `<div class="person${s.muted ? ' muted' : ''}" data-kind="${s.kind}" data-id="${esc(s.id)}">${faceOf(s)}
+    <div><div class="nm"><button class="src" data-src="${esc(subKey(s))}">${esc(nameOf(s))}</button>${handle !== nameOf(s) ? `<span class="h">${esc(handle)}</span>` : ''}</div>
+    <div class="fields">
+      <input class="tags" data-k="tags" value="${esc((s.tags || []).join(', '))}" placeholder="tags" aria-label="Tags of ${esc(nameOf(s))}">
+      <input class="note" data-k="note" value="${esc(s.note || '')}" placeholder="why you follow it" aria-label="Why you follow ${esc(nameOf(s))}">
+      ${s.kind === 'yt' ? `<label>over <input class="mm" data-k="min_minutes" type="number" min="0" value="${s.min_minutes ?? ''}" placeholder="0"> min</label>` : ''}
+    </div></div>
+    <div class="pacts"><button class="link" data-a="mute">${s.muted ? 'Unmute' : 'Mute'}</button><button class="link" data-a="unfollow">Unfollow</button></div></div>`;
+}
+const saveTimers = {}, subPatch = {};
 function queueSubUpdate(kind, id, patch) {
-  const key = kind + id;
+  const key = kind + '|' + id, now = { ...patch };
+  if ('tags' in now && !Array.isArray(now.tags)) now.tags = String(now.tags).split(',').map(t => t.trim().toLowerCase()).filter(Boolean);
+  if ('min_minutes' in now) now.min_minutes = now.min_minutes === '' ? null : Math.max(0, Math.round(+now.min_minutes) || 0);
+  [(subs || []).find(x => subKey(x) === key), src && subKey(src.sub) === key && src.sub].filter(Boolean).forEach(s => Object.assign(s, now));
+  subPatch[key] = { ...subPatch[key], ...now };
   clearTimeout(saveTimers[key]);
   saveTimers[key] = setTimeout(async () => {
-    try { await api('/api/subs/update', { kind, id, patch }); const s = subs.find(x => x.kind === kind && x.id === id); if (s) Object.assign(s, patch, patch.tags !== undefined ? { tags: String(patch.tags).split(',').map(t => t.trim().toLowerCase()).filter(Boolean) } : {}); }
-    catch (e) { toast('could not save: ' + e.message); }
+    const p = subPatch[key]; delete subPatch[key];
+    try { await api('/api/subs/update', { kind, id, patch: p }); } catch (e) { toast('could not save: ' + e.message); }
   }, 500);
 }
+
+/* your note and tags, over whatever the reader holds */
+const mineOn = () => view === 'library' ? savedItems[libOpen] : openSub();
+const mineTags = o => (view === 'library' ? o.tags_mine : o.tags) || [];
+function editMine(patch) {
+  const o = mineOn(); if (!o) return;
+  if (view === 'library') { queueLibUpdate(o.id, patch); drawLibIndex(); } else { queueSubUpdate(o.kind, o.id, patch); if (subs) drawSubIndex(); }
+  markCurrent();
+}
+function setTags(tags, focus) { editMine({ tags: [...new Set(tags)].sort() }); mineSig = ''; drawMine(readView(), false); if (focus) $('#tagin').focus(); }
+function addTags(text, focus) { const o = mineOn(), l = text.split(',').map(t => t.trim().toLowerCase()).filter(Boolean); if (o && l.length) setTags([...mineTags(o), ...l], focus); }
 
 function guessKind(q) {
   // mirrors the server's parse_ref: what is unambiguous switches the dropdown so you see what will happen
@@ -1335,8 +1510,8 @@ function looksDirect(q, kind) {
 
 async function followRef(ref, kind, name) {
   const r = await api('/api/subs/add', { ref, kind, name });
-  if (r.added.length) { const a = r.added[0]; toast(`now following ${a.name || a.handle || a.id}` + (a.matched ? ` (${a.matched})` : ''), 4000); }
-  else toast('already following');
+  if (r.added.length) { const a = r.added[0]; toast(`Following ${a.name || a.handle || a.id}` + (a.matched ? ` (${a.matched})` : ''), 4000); }
+  else toast('You already follow it');
   await loadSubs(); setTimeout(load, 5000);
   return r;
 }
@@ -1345,19 +1520,19 @@ async function addOrSearch() {
   const q = $('#addq').value.trim(), kind = $('#addkind').value;
   if (!q) return;
   if (looksDirect(q, kind)) {
-    $('#results').innerHTML = '<div class="meta">adding…</div>';
+    $('#results').innerHTML = '<div class="meta">Adding it…</div>';
     try { const r = await followRef(q, kind); $('#results').innerHTML = ''; if (r.added.length) $('#addq').value = ''; }
     catch (e) { $('#results').innerHTML = `<div class="warn">${esc(e.message)}</div>`; }
     return;
   }
-  $('#results').innerHTML = '<div class="meta">searching…</div>';
+  $('#results').innerHTML = '<div class="meta">Asking YouTube…</div>';
   try {
     const rs = await api('/api/search?q=' + encodeURIComponent(q));
-    if (!rs.length) { $('#results').innerHTML = '<div class="meta">no channels found</div>'; return; }
+    if (!rs.length) { $('#results').innerHTML = '<div class="meta">No channels found.</div>'; return; }
     $('#results').innerHTML = rs.map(r => `<div class="person" data-kind="yt" data-id="${esc(r.id)}">
-      ${r.avatar ? `<img class="av" src="/img?u=${encodeURIComponent(r.avatar)}" alt="" loading="lazy">` : '<div class="av">yt</div>'}
-      <div><div class="nm"><button class="src" data-src="yt|${esc(r.id)}" title="the channel's recent videos">${esc(r.name)}</button><span class="h">${esc(r.handle)}${r.subs ? ' · ' + esc(r.subs) : ''}</span></div><div class="d">${esc(r.desc)}</div></div>
-      <div class="pacts">${r.following ? '<span class="meta">following</span>' : `<button class="solid" data-a="follow" data-name="${esc(r.name)}">follow</button>`}</div></div>`).join('');
+      ${r.avatar ? `<img class="av" src="/img?u=${encodeURIComponent(r.avatar)}" alt="" loading="lazy" data-name="${esc(r.name)}">` : face(r.name)}
+      <div><div class="nm"><button class="src" data-src="yt|${esc(r.id)}" title="the channel's recent videos">${esc(r.name)}</button><span class="h">${[r.handle, r.subs].filter(Boolean).map(esc).join(', ')}</span></div><div class="d">${esc(r.desc)}</div></div>
+      <div class="pacts">${r.following ? '<span class="meta">Following</span>' : `<button class="solid" data-a="follow" data-name="${esc(r.name)}">Follow</button>`}</div></div>`).join('');
   } catch (e) { $('#results').innerHTML = `<div class="warn">${esc(e.message)}</div>`; }
 }
 
@@ -1422,20 +1597,20 @@ function queueInviteSave() { clearTimeout(frTimer); frTimer = setTimeout(async (
 async function loadSync() {
   let s;
   try { s = await api('/api/sync'); } catch (e) { return; }
-  const when = x => x.at ? ' · ' + ago(x.at) + ' ago' : '';
+  const when = x => x.at ? ', ' + ago(x.at) + ' ago' : '';
   const g = s.google;
-  $('#gstatus').textContent = !g.configured ? 'needs client_secret.json next to feedel (see README)'
-    : !g.connected ? 'not connected'
-    : g.ok === false ? 'error: ' + g.error
-    : g.count != null ? `connected · ${g.count} subscriptions, ${g.added} new${when(g)}` : 'connected · syncing on next refresh';
+  $('#gstatus').textContent = !g.configured ? 'Needs a client_secret.json next to feedel; the README says how to get it.'
+    : !g.connected ? 'Not connected.'
+    : g.ok === false ? 'It failed: ' + g.error
+    : g.count != null ? `Connected: ${g.count} subscriptions, ${g.added} new${when(g)}.` : 'Connected. It syncs at the next refresh.';
   $('#gconnect').hidden = !g.configured || g.connected;
   $('#gdisconnect').hidden = !g.connected;
   $('#syncbrowser').value = s.browser.name || '';
   const b = s.browser;
-  $('#bstatus').textContent = !b.name ? '' : b.ok === false ? 'error: ' + b.error : b.count != null ? `${b.count} found, ${b.added} new${when(b)}` : 'on next refresh';
+  $('#bstatus').textContent = !b.name ? '' : b.ok === false ? 'It failed: ' + b.error : b.count != null ? `${b.count} found, ${b.added} new${when(b)}.` : 'It reads them at the next refresh.';
   const x = s.x;
-  $('#xstatus').textContent = x.pending ? `${x.pending} ids still waiting to be resolved (retried every refresh)`
-    : x.resolved ? `resolved ${x.resolved}${when(x)}` : "drop your archive's following.js below; ids are resolved to handles in the background";
+  $('#xstatus').textContent = x.pending ? `${x.pending} accounts of your archive still to be looked up; every refresh tries again.`
+    : x.resolved ? `${x.resolved} accounts of your archive found${when(x)}.` : "No live sync. Drop your archive's following.js below.";
   clearTimeout(syncTimer);
   if (view === 'following' && (g.connected || b.name || x.pending)) syncTimer = setTimeout(loadSync, 15000);
 }
@@ -1444,7 +1619,7 @@ async function connectGoogle() {
   try {
     const { url } = await api('/api/sync/google/start', {});
     window.open(url, '_blank');
-    $('#gstatus').textContent = 'waiting for Google… finish in the tab that just opened';
+    $('#gstatus').textContent = 'Waiting for Google: finish in the tab that just opened.';
     const poll = setInterval(async () => { const s = await api('/api/sync'); if (s.google.connected) { clearInterval(poll); loadSync(); loadSubs(); setTimeout(load, 6000); } }, 3000);
     setTimeout(() => clearInterval(poll), 5 * 60000);
   } catch (e) { $('#gstatus').textContent = e.message; }
@@ -1454,7 +1629,7 @@ function showImport(r, label) {
   const o = $('#importout'); o.hidden = false;
   const lines = [`${label}: ${r.found ?? r.added.length} found, ${r.added.length} added, ${r.skipped} already followed` + (r.pending ? `, ${r.pending} X ids queued for background resolution` : '') + (r.failed.length ? `, ${r.failed.length} failed` : '')];
   if (r.added.length) lines.push('added: ' + r.added.slice(0, 40).map(a => a.matched ? a.matched : (a.name || a.handle || ('@' + a.id))).join('; ') + (r.added.length > 40 ? ' …' : ''));
-  if (r.unfollowed?.length) lines.push(`left alone because you unfollowed them before (${r.unfollowed.length}): ` + r.unfollowed.slice(0, 30).join(', ') + (r.unfollowed.length > 30 ? ' …' : '') + ' — see "previously unfollowed" below to follow again');
+  if (r.unfollowed?.length) lines.push(`left alone because you unfollowed them before (${r.unfollowed.length}): ` + r.unfollowed.slice(0, 30).join(', ') + (r.unfollowed.length > 30 ? ' …' : '') + ' — see “Unfollowed before”, below, to follow again');
   if (r.failed.length) lines.push('failed:\n  ' + r.failed.slice(0, 20).join('\n  '));
   if (r.bad?.length) lines.push('not understood: ' + r.bad.join(' | '));
   o.textContent = (o.textContent ? o.textContent + '\n\n' : '') + lines.join('\n');
@@ -1853,32 +2028,38 @@ document.addEventListener('click', async e => {
   if (who && !e.target.closest('a, button')) { const card = who.parentElement; foldMsg(card, !card.classList.contains('folded')); return; }
   const b = e.target.closest('button');
   if (!b) return;
-  if (b.dataset.v) { closeOver(); view = b.dataset.v; musicResults = null; document.body.classList.remove('reading'); $('main').scrollTop = 0; location.hash = view === 'feed' ? '' : view; render(); if (view === 'following') { loadSubs(); loadSync(); } else load(); return; }
+  if (b.dataset.v) { closeOver(); captureDrafts(); view = b.dataset.v; cameFrom = null; document.body.classList.remove('reading'); $('main').scrollTop = 0; location.hash = view === 'feed' ? '' : view; render(); if (view === 'following') { loadSubs(); loadSync(); } else load(); return; }
   if (b.id && b.id.startsWith('fr-')) { friendsClick(b); return; }
   if (b.id === 'compact') { setCompact(!document.body.classList.contains('compact')); return; }
   if (b.dataset.st) { showSettingsTab(b.dataset.st); return; }
   if ((b.id && b.id.startsWith('msg-')) || b.dataset.mt || (b.dataset.a && (b.dataset.a.startsWith('msg-') || b.dataset.a.startsWith('conv-')))) { msgClick(b); return; }
-  if (b.dataset.src !== undefined) { const [k, id] = b.dataset.src.split('|'); openSource(k, id); return; }
-  if (b.id === 'srcback') { view = 'feed'; location.hash = ''; render(); load(); return; }
+  if (b.dataset.src !== undefined) { openSource(...splitKey(b.dataset.src)); if (b.closest('.index')) $('#scroll').focus({ preventScroll: true }); return; }
+  if (b.dataset.a === 'goback') { goBack(); return; }
+  if (b.dataset.kept) { openKept(b.dataset.kept); $('#scroll').focus({ preventScroll: true }); return; }
+  if (b.dataset.subf) { subKind = b.dataset.subf; subWide.clear(); render(); $('#subindex').scrollTop = 0; return; }
+  if (b.dataset.subwide) { subWide.add(b.dataset.subwide); render(); return; }
+  if (b.id === 'addbtn' || b.id === 'editmany') { openSubPage(b.id === 'addbtn' ? '+add' : '+edit'); return; }
+  if (b.dataset.look) { openSubPage('+add'); $('#addq').value = b.dataset.look; const k = guessKind(b.dataset.look); if (k) $('#addkind').value = k; addOrSearch(); return; }
+  if (b.dataset.untag !== undefined) { const o = mineOn(); if (o) setTags(mineTags(o).filter(t => t !== b.dataset.untag), true); return; }
   if (b.id === 'srcmore') {
-    b.disabled = true; b.textContent = 'asking YouTube…';
+    b.disabled = true; b.textContent = 'Asking YouTube…'; const mineSrc = src;
     try {
-      const r = await api('/api/yt/older', { id: src.sub.id });
+      const r = await api('/api/yt/older', { id: src.sub.id }); if (src !== mineSrc) return;
       const have = new Set(src.items.map(i => i.id));
       src.items = src.items.concat(r.items.filter(i => !have.has(i.id))).sort((x, y) => (y.ts || 0) - (x.ts || 0));
-      src.count = src.items.length; src.more = r.more; renderSource();
+      src.count = src.items.length; src.more = r.more; render();
       if (!r.items.filter(i => !have.has(i.id)).length) toast(r.more ? 'nothing new on that page; try again for the next one' : 'that is the whole channel');
-    } catch (e) { toast(e.message, 5000); b.disabled = false; b.textContent = 'load more · older videos of this channel'; }
+    } catch (e) { toast(e.message, 5000); b.disabled = false; b.textContent = 'Older videos of this channel'; }
     return;
   }
   if (b.dataset.f) { kindFilter = b.dataset.f; axResults = ytResults = null; try { localStorage.setItem('feedkind', kindFilter); } catch (e) { /* ignore */ } render(); $('#index').scrollTop = 0; return; }
   if (b.dataset.e) { openEntry(b.dataset.e); $('#scroll').focus({ preventScroll: true }); return; }
-  if (b.dataset.step) { stepEntry(+b.dataset.step); return; }
+  if (b.dataset.step) { step(+b.dataset.step); return; }
   if (b.dataset.goto) { goTo(b.dataset.goto); return; }
   if (b.dataset.allday) { markMany(entries.filter(x => x.day === b.dataset.allday).flatMap(x => x.items)); return; }
   if (b.dataset.a === 'allseen') { markMany(shownItems()); return; }
   if (b.dataset.wide) { wide.add(b.dataset.wide); render(); return; }
-  if (b.id === 'back') { document.body.classList.remove('reading'); return; }
+  if (b.id === 'back') { goBack(); return; }
   if (b.id === 'fold') { toggleList(); return; }
   if (b.id === 'ax_open') { openAxForm($('#axsearch').hidden); if (!$('#axsearch').hidden) $('#ax_q').focus(); return; }
   if (b.dataset.a === 'yt-search') { searchYouTube(b.dataset.what); return; }
@@ -1908,11 +2089,10 @@ document.addEventListener('click', async e => {
     try { await api('/api/zulip/refresh', { stream: curStream() }); } catch (err) { toast(err.message); }
     talkTopics = {}; talkSearch = null; await load(); b.textContent = 'refresh'; return;
   }
-  if (b.dataset.a === 'src-follow') { const s = src.sub; b.disabled = true; b.textContent = 'adding…'; try { await followRef(s.id, s.kind, s.name); await openSource(s.kind, s.id); } catch (err) { toast(err.message); b.disabled = false; b.textContent = 'follow'; } return; }
-  if (b.id === 'musicbtn') { const f = $('#musicform'); f.hidden = !f.hidden; if (!f.hidden) $('#musicq').focus(); return; }
-  if (b.dataset.a === 'music-clear') { musicResults = null; render(); return; }
-  if (b.dataset.libf) { musicResults = null; libKind = b.dataset.libf; render(); return; }
-  if (b.dataset.libtag !== undefined) { musicResults = null; libTag = libTag === b.dataset.libtag ? null : b.dataset.libtag; render(); return; }
+  if (b.dataset.a === 'src-follow') { const s = src.sub; b.disabled = true; try { await followRef(s.id, s.kind, s.name); if (subOpen === subKey(s)) fetchSource(subOpen); } catch (err) { toast(err.message); b.disabled = false; } return; }
+  if (b.dataset.a === 'src-mute' || b.dataset.a === 'src-unfollow') { (b.dataset.a === 'src-mute' ? muteSub : unfollowSub)(...splitKey(subOpen)); return; }
+  if (b.id === 'musicbtn') { openKept('+music'); $('#musicq').focus(); return; }
+  if (b.dataset.libf) { libKind = b.dataset.libf; render(); $('#libindex').scrollTop = 0; return; }
   if (b.dataset.w !== undefined) { paperWindow = +b.dataset.w; axResults = null; wide.clear(); render(); return; }
   if (b.dataset.pt !== undefined) { paperTypes[b.dataset.pt] = !paperTypes[b.dataset.pt]; render(); return; }
   if (b.id === 'helpbtn') { const on = $('#help').hidden; closeOver(); toggleHelp(on); return; }
@@ -1921,7 +2101,7 @@ document.addEventListener('click', async e => {
   if (b.id === 'restart') { restartServer(); return; }
   if (b.id === 'linkbtn') { const f = $('#linkform'); f.hidden = !f.hidden; if (!f.hidden) $('#linkq').focus(); return; }
   if (b.id === 'rf') { const one = ['yt', 'tw', 'rss', 'arxiv'].includes(kindFilter); toast(one ? `Refreshing ${KIND_LABEL[kindFilter]}…` : 'Refreshing…'); await api('/api/refresh' + (one ? '?kind=' + kindFilter : ''), {}); setTimeout(() => load(true), 1500); return; }
-  if (b.id === 'ytolder') { b.disabled = true; b.textContent = 'Asking YouTube for older videos…'; try { const r = await api('/api/yt/older_all', {}); toast(`${r.new} older video${r.new === 1 ? '' : 's'} from ${r.channels} channels${r.errors ? ` (${r.errors} failed)` : ''}`, 5000); limits.yt = (limits.yt || data.page || 120) + (data.page || 120); await load(); } catch (e) { toast(e.message, 5000); indexSig = ''; render(); } return; }
+  if (b.id === 'ytolder') { b.disabled = true; b.textContent = 'Asking YouTube for older videos…'; try { const r = await api('/api/yt/older_all', {}); toast(`${r.new} older video${r.new === 1 ? '' : 's'} from ${r.channels} channels${r.errors ? ` (${r.errors} failed)` : ''}`, 5000); limits.yt = (limits.yt || data.page || 120) + (data.page || 120); await load(); } catch (e) { toast(e.message, 5000); indexSig['#index'] = ''; render(); } return; }
   if (b.id === 'loadmore') { behind.forEach(k => { limits[k] = (limits[k] || data.page || 120) + (data.page || 120); }); b.disabled = true; b.textContent = 'Loading…'; await load(); return; }
   if (b.id === 'gear') { const p = $('#settings'), on = p.hidden; closeOver(); p.hidden = !on; if (on) fillSettings(); return; }
   if (b.id === 's_save') { saveSettings(); return; }
@@ -1946,21 +2126,11 @@ document.addEventListener('click', async e => {
     const { kind, id } = person.dataset;
     if (b.dataset.a === 'follow') {
       b.disabled = true; b.textContent = 'adding…';
-      try { await followRef(id, 'yt', b.dataset.name); b.replaceWith(Object.assign(document.createElement('span'), { className: 'meta', textContent: 'following' })); }
-      catch (err) { b.disabled = false; b.textContent = 'follow'; toast(err.message); }
+      try { await followRef(id, 'yt', b.dataset.name); b.replaceWith(Object.assign(document.createElement('span'), { className: 'meta', textContent: 'Following' })); }
+      catch (err) { b.disabled = false; b.textContent = 'Follow'; toast(err.message); }
     }
-    if (b.dataset.a === 'mute') {
-      const s = (subs || []).find(x => x.kind === kind && x.id === id) || (src && src.sub);
-      s.muted = !s.muted;
-      await api('/api/subs/update', { kind, id, patch: { muted: s.muted } });
-      if (view === 'source') openSource(kind, id); else renderSubs();
-    }
-    if (b.dataset.a === 'unfollow') {
-      const s = (subs || []).find(x => x.kind === kind && x.id === id) || (src && src.sub);
-      if (!confirm(`unfollow ${s.name || s.id}?`)) return;
-      await api('/api/subs/remove', { kind, id }); if (subs) subs = subs.filter(x => x !== s); toast('unfollowed');
-      if (view === 'source') openSource(kind, id); else renderSubs();
-    }
+    if (b.dataset.a === 'mute') muteSub(kind, id);
+    if (b.dataset.a === 'unfollow') unfollowSub(kind, id);
     return;
   }
   const art = b.closest('article') || (b.closest('#ract') && $('#list article'));  // the reader's toolbar acts on the item it shows
@@ -1988,7 +2158,7 @@ document.addEventListener('click', async e => {
   if (b.dataset.a === 'thanks') { b.disabled = true; try { await api('/api/recs/thanks', { msg_id: +b.dataset.msg }); b.textContent = 'thanked'; } catch (err) { b.disabled = false; toast(err.message); } return; }
   if (b.dataset.a === 'share-cancel') { art.querySelector('.share')?.remove(); return; }
   if (b.dataset.a === 'share-settings') { $('#settings').hidden = false; fillSettings(); return; }
-  if (b.dataset.a === 'abs') { const a = art.querySelector('.abs'), l = art.querySelector('.acts [data-a=abs]'); a.hidden = !a.hidden; l.textContent = a.hidden ? 'abstract' : 'hide abstract'; if (view === 'feed') { setCur(art); if (!a.hidden && !seen.has(id) && !data.settings.hide_seen) setMark(id, 'seen', true); } return; }
+  if (b.dataset.a === 'abs') { const a = art.querySelector('.abs'), l = art.querySelector('.acts [data-a=abs]'); a.hidden = !a.hidden; l.textContent = a.hidden ? 'abstract' : 'hide abstract'; if (view !== 'library') { setCur(art); if (!a.hidden && !seen.has(id) && !(view === 'feed' && data.settings.hide_seen)) setMark(id, 'seen', true); } return; }
   if (b.dataset.a === 'citedby' || b.dataset.a === 'refs') { openInspire(art, b.dataset.a === 'refs' ? 'references' : 'citedby'); return; }
   if (b.dataset.a === 'insp-close') { art.querySelector('.inspbox')?.remove(); inspireOpen.delete(id); return; }
   if (b.dataset.a === 'more') { const box = b.closest('.twpost, .ctx') || art; const t = box.querySelector('.tweet, .desc, .ctxt'); t.classList.toggle('open'); b.textContent = t.classList.contains('open') ? 'less' : 'more'; return; }
@@ -2000,7 +2170,7 @@ document.addEventListener('click', async e => {
     return;
   }
   if (b.dataset.a === 'follow-author') { const a = art.querySelector('.menu').dataset.author; try { await followRef('au:' + a, 'arxiv'); art.querySelector('.menu').hidden = true; } catch (err) { toast(err.message); } return; }
-  if (b.dataset.a === 'search-author') { const a = art.querySelector('.menu').dataset.author; kindFilter = 'arxiv'; $('#ax_author').value = a; $('#ax_q').value = ''; $('#ax_from').value = $('#ax_to').value = ''; render(); $('#index').scrollTop = 0; searchArxiv(); return; }
+  if (b.dataset.a === 'search-author') { const a = art.querySelector('.menu').dataset.author; view = 'feed'; location.hash = ''; kindFilter = 'arxiv'; $('#ax_author').value = a; $('#ax_q').value = ''; $('#ax_from').value = $('#ax_to').value = ''; render(); $('#index').scrollTop = 0; searchArxiv(); return; }
   if (b.dataset.a === 'seen') return setMark(id, 'seen', !seen.has(id));
   if (b.dataset.a === 'save') return setMark(id, 'saved', !saved.has(id));
   if (b.dataset.a === 'contents') { toggleContents(art, b); return; }
@@ -2023,19 +2193,22 @@ document.addEventListener('click', async e => {
 
 document.addEventListener('input', e => {
   const inp = e.target;
-  if (inp.id === 'subfilter') return renderSubs();
+  if (inp.id === 'subfilter') { if (subs) { subWide.clear(); drawSubIndex(); markCurrent(); if (subOpen === '+edit') drawReader(); } return; }
+  if (inp.id === 'why') { editMine({ note: inp.value }); return; }
+  if (inp.id === 'mm') { editMine({ min_minutes: inp.value }); return; }
   if (inp.id === 'feedsearch') { feedQuery = inp.value.trim(); ytResults = axResults = null; render(); return; }
   if (inp.id === 'fr-link' || inp.id === 'fr-organizer') { queueInviteSave(); return; }
   if (inp.id === 'addq') { const k = guessKind(inp.value.trim()); if (k && $('#addkind').value !== k) { $('#addkind').value = k; $('#addhint').textContent = HINTS[k]; } return; }
-  if (inp.id === 'libsearch') { musicResults = null; return renderLibrary(); }
+  if (inp.id === 'libsearch') return renderLibrary();
   if (inp.dataset.k && inp.closest('.person')) {
     const { kind, id } = inp.closest('.person').dataset;
     queueSubUpdate(kind, id, { [inp.dataset.k]: inp.value });
   }
-  if (inp.dataset.lk && inp.closest('article')) queueLibUpdate(inp.closest('article').dataset.id, { [inp.dataset.lk]: inp.value });
 });
 document.addEventListener('change', async e => {
-  if (e.target.id === 'subsort') renderSubs();
+  if (e.target.id === 'subsort') { subWide.clear(); e.target.blur(); render(); $('#subindex').scrollTop = 0; }
+  if (e.target.id === 'libtagsel') { libTag = e.target.value || null; e.target.blur(); render(); $('#libindex').scrollTop = 0; }
+  if (e.target.id === 'tagin' && e.target.value.trim()) addTags(e.target.value, false);
   if (e.target.id === 'tagsel') { tagFilter = e.target.value || null; axResults = ytResults = null; e.target.blur(); render(); $('#index').scrollTop = 0; }
   if (e.target.id === 'fresh') { const on = e.target.checked; e.target.blur(); data.settings.hide_seen = on; render(); try { data.settings = await api('/api/settings', { hide_seen: on }); } catch (err) { toast('could not save: ' + err.message); } }
   if (e.target.id === 'file') importFiles(e.target.files);
@@ -2065,12 +2238,15 @@ document.addEventListener('keydown', e => {
   const inField = e.target.matches && e.target.matches('input, select, textarea, [contenteditable]');
   if (e.key === 'Escape') {
     if (closeOver()) { e.target.blur && e.target.blur(); return; }
-    if (inField) { if (e.target === $('#feedsearch')) { $('#feedsearch').value = ''; feedQuery = ''; ytResults = null; render(); } e.target.blur(); }
+    if (inField) { if (e.target === $('#feedsearch')) { $('#feedsearch').value = ''; feedQuery = ''; ytResults = null; render(); } if (e.target.matches('#libsearch, #subfilter') && e.target.value) { e.target.value = ''; render(); } e.target.blur(); }
     else { setCur(null); document.body.classList.remove('focus', 'reading'); }
     return;
   }
   if (inField) {
-    if (e.key === 'Enter' && e.target === $('#feedsearch') && feedQuery && (kindFilter === 'all' || kindFilter === 'yt') && !entries.length) searchYouTube();
+    if (e.key === 'Enter' && e.target.id === 'tagin') { e.preventDefault(); addTags(e.target.value, true); }
+    else if (e.key === ',' && e.target.id === 'tagin') { e.preventDefault(); addTags(e.target.value, true); }
+    else if (e.key === 'Enter' && e.target.id === 'why') e.target.blur();
+    else if (e.key === 'Enter' && e.target === $('#feedsearch') && feedQuery && (kindFilter === 'all' || kindFilter === 'yt') && !entries.length) searchYouTube();
     return;
   }
   const k = e.key;
@@ -2078,21 +2254,22 @@ document.addEventListener('keydown', e => {
   if (k === '/') { const f = searchField(); if (f) { f.focus(); f.select(); e.preventDefault(); } return; }
   if (k === 'j' || k === 'k') { moveCur(k === 'j' ? 1 : -1); e.preventDefault(); return; }
   if ((k === 'Enter' || k === ' ') && e.target.closest && e.target.closest('button, a, summary')) return;  // the button with the focus answers
-  if (view === 'feed') {
-    if (k === 'ArrowRight' || k === 'ArrowLeft') { stepEntry(k === 'ArrowRight' ? 1 : -1); e.preventDefault(); return; }
+  if (onDesk()) {
+    if (k === 'ArrowRight' || k === 'ArrowLeft') { step(k === 'ArrowRight' ? 1 : -1); e.preventDefault(); return; }
     if (k === 'f') { toggleList(); return; }
-    if (k === ' ') { const s = $('#scroll'); e.preventDefault(); if (s.scrollTop + s.clientHeight >= s.scrollHeight - 4) stepEntry(1); else s.scrollBy({ top: s.clientHeight * .85, behavior: 'smooth' }); return; }
+    if (k === ' ') { const s = $('#scroll'); e.preventDefault(); if (s.scrollTop + s.clientHeight >= s.scrollHeight - 4) step(1); else s.scrollBy({ top: s.clientHeight * .85, behavior: 'smooth' }); return; }
   }
   const art = curArticle(); if (!art) return;
   const id = art.dataset.id, link = sel => { const l = art.querySelector(sel); if (l) window.open(l.href, '_blank', 'noopener'); };
-  if (k === 'o' || k === 'Enter') (art.querySelector('[data-a=abs]') || art.querySelector('.acts button, .acts a') || $('#ract button, #ract a'))?.click();  // a paper's abstract; otherwise the item's first action
+  if ((k === 'o' || k === 'Enter') && oneOpen()) $('#ract button, #ract a')?.click();
+  else if (k === 'o' || k === 'Enter') (art.querySelector('[data-a=abs]') || art.querySelector('.cover, .acts button, .acts a'))?.click();  // a paper's abstract; otherwise the item's first action
   else if (k === 's') setMark(id, 'saved', !saved.has(id));
   else if (k === 'm') setMark(id, 'seen', !seen.has(id));
   else if (k === 'a') link('.acts a[href*="/abs/"], .acts a[href]');
   else if (k === 'p') link('.acts a[href*="/pdf/"]');
   else if (k === 'c') art.querySelector('[data-a=citedby]')?.click();
   else if (k === 'r') art.querySelector('[data-a=refs]')?.click();
-  else if (k === 'x') toggleFold(art);
+  else if (k === 'x') { if (!art.matches('.tile, .lone, .one')) toggleFold(art); }
   else return;
   e.preventDefault();
 });
@@ -2111,7 +2288,7 @@ document.addEventListener('click', e => {
 }, true);
 document.querySelectorAll('[data-ic]').forEach(e => { e.innerHTML = ic(e.dataset.ic); });
 window.addEventListener('load', () => typeset($('#list')));
-document.addEventListener('error', e => { const i = e.target; if (i.dataset && i.dataset.small) { i.src = i.dataset.small; delete i.dataset.small; } }, true);  // no large still of a video: its small one
+document.addEventListener('error', e => { const i = e.target; if (i.dataset && i.dataset.small) { i.src = i.dataset.small; delete i.dataset.small; } else if (i.dataset && i.dataset.name && i.matches('img.av')) i.outerHTML = face(i.dataset.name); }, true);  // no large still of a video: its small one; no picture of a channel: its initial
 let theme = null; try { theme = localStorage.getItem('theme'); } catch (e) { /* ignore */ }
 applyTheme(theme);
 $('#addhint').textContent = HINTS.yt;

@@ -914,10 +914,14 @@ def update_sub(kind, id_, patch):
 
 def subs_payload():
     with LOCK:
+        last = {}  # (kind, source) → when its newest item came out
+        for it in STATE["items"]:
+            key = (it["kind"], it.get("cid"))
+            last[key] = max(last.get(key, 0), it.get("ts") or 0)
         out = []
         for kind, s in all_subs():
             out.append({**{k: s.get(k) for k in ("id", "name", "handle", "avatar", "tags", "muted", "min_minutes", "note", "added", "site", "qtype")},
-                        "kind": kind, "ref": s.get("ref", ""), "error": s.get("error", "")})
+                        "kind": kind, "ref": s.get("ref", ""), "error": s.get("error", ""), "last": last.get((kind, s.get("id")))})
         return out
 
 # ---------------------------------------------------------------- youtube lookups (done by this script, never the browser)
