@@ -3587,12 +3587,11 @@ def import_cookies(site, browser=None):
     return {"ok": True, "cookies": n, "browser": name, "session": session_cookie in names}
 
 def browser_cookie_name():
-    """yt-dlp's name for the browser feedel hands links to (or the system default): vivaldi, chrome, edge, brave, firefox."""
-    b = (browser_for_the_rest() or "").lower()
-    for key in ("vivaldi", "chrome", "chromium", "edge", "brave", "opera", "firefox"):
-        if key in b:
-            return "edge" if key == "edge" else key
-    return ""
+    """yt-dlp's name for the browser to import a session from: the one feedel hands links to when yt-dlp can read it,
+    else the one the subscriptions sync reads, else one that is installed. Dia, for one, takes links but not this."""
+    def known(path):
+        return next((k for k in ("vivaldi", "chrome", "chromium", "edge", "brave", "opera", "firefox") if k in (path or "").lower()), "")
+    return known(browser_for_the_rest()) or known((CONFIG.get("sync") or {}).get("browser")) or known(installed_browser())
 
 def ytdlp_info(url):
     """What yt-dlp knows about a page's video without downloading it (the first entry of a carousel or playlist).
@@ -3739,9 +3738,10 @@ def browser_for_the_rest():
         p = b if os.path.isfile(b) else find_exe(b)
         if p:
             return p
-    p = system_default_browser()
-    if p:
-        return p
+    return system_default_browser() or installed_browser()
+
+def installed_browser():
+    """The first browser found on this computer, for when none is configured."""
     pf, pfx, la = os.environ.get("ProgramFiles", ""), os.environ.get("ProgramFiles(x86)", ""), os.environ.get("LOCALAPPDATA", "")
     for c in [os.path.join(la, "Vivaldi", "Application", "vivaldi.exe"), os.path.join(pf, "Vivaldi", "Application", "vivaldi.exe"),
               os.path.join(pf, "Mozilla Firefox", "firefox.exe"), os.path.join(pf, "Google", "Chrome", "Application", "chrome.exe"),
